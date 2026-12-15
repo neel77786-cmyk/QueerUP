@@ -221,10 +221,12 @@ class QueerUpRepository(
             db.collection("chats").document(chatId).collection("messages")
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        ChatMessage::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedBy {
+                    snapshot.documents.mapNotNull { doc ->
+                        doc.toObject(
+                            ChatMessage::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )?.copy(id = doc.id)
+                    }.sortedBy {
                         val ts = it.createdAt
                         (ts?.seconds ?: 0L) * 1_000_000_000L + (ts?.nanoseconds ?: 0)
                     }

@@ -318,10 +318,13 @@ fun ChatScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(messageList, key = { it.id }) { msg ->
+                            items(
+                                items = messageList,
+                                key = { msg -> msg.id.ifBlank { "${msg.senderUid}_${msg.text.hashCode()}_${msg.createdAt?.seconds}" } }
+                            ) { msg ->
                                 ChatMessageBubble(
                                     message = msg,
-                                    isMine = msg.senderUid == currentUserId
+                                    isMine = msg.senderUid.trim().equals(currentUserId.trim(), ignoreCase = true)
                                 )
                             }
                         }
