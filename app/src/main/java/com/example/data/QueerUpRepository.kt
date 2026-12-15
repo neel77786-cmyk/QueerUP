@@ -596,8 +596,12 @@ class QueerUpRepository(
                 else -> cleanText
             }.take(500)
 
-            val existingChat = chatRef.get().await()
-            val existingCreatedAt = existingChat.getTimestamp("createdAt")
+            val existingCreatedAt = try {
+                val snap = chatRef.get().await()
+                if (snap.exists()) snap.getTimestamp("createdAt") else null
+            } catch (_: Exception) {
+                null
+            }
             val batch = db.batch()
             batch.set(
                 chatRef,

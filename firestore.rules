@@ -187,7 +187,7 @@ service cloud.firestore {
 
     // --- 5. Direct Chat Rooms & Messages ---
     match /chats/{chatId} {
-      allow get: if isSignedIn() && isValidId(chatId) && (request.auth.uid in existing().participants);
+      allow get: if isSignedIn() && isValidId(chatId) && (resource == null || request.auth.uid in resource.data.participants);
       allow list: if isSignedIn() && (request.auth.uid in resource.data.participants);
 
       allow create: if isSignedIn() &&
