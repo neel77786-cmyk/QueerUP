@@ -219,7 +219,6 @@ class QueerUpRepository(
         val path = "chats/$chatId/messages"
         emitAll(
             db.collection("chats").document(chatId).collection("messages")
-                .whereArrayContains("participants", uid)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -227,7 +226,7 @@ class QueerUpRepository(
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedBy {
                         val ts = it.createdAt
-                        (ts?.seconds ?: Long.MAX_VALUE) * 1_000_000_000L + (ts?.nanoseconds ?: 0)
+                        (ts?.seconds ?: 0L) * 1_000_000_000L + (ts?.nanoseconds ?: 0)
                     }
                 }
                 .catch { error ->
