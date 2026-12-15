@@ -1,0 +1,236 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userIdTag is string && data.userIdTag.size() >= 4 && data.userIdTag.size() <= 24 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 24 &&
+             data.age is int && data.age >= 18 && data.age <= 99 &&
+             data.bio is string && data.bio.size() <= 160 &&
+             data.lookingFor is string && data.lookingFor in ['Dates', 'Friends & Chat', 'Networking', 'Right Now'] &&
+             (!('playRole' in data) || (data.playRole is string && data.playRole in ['', 'Top', 'Bottom', 'Versatile', 'Vers Top', 'Vers Bottom'])) &&
+             data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4 &&
+             data.gradientIndex is int && data.gradientIndex >= 0 && data.gradientIndex <= 10 &&
+             (!('avatarBase64' in data) || (data.avatarBase64 is string && data.avatarBase64.size() <= 300000)) &&
+             data.online is bool &&
+             data.discoverable is bool &&
+             (!('emailVerified' in data) || data.emailVerified is bool) &&
+             (!('latitude' in data) || (data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0)) &&
+             (!('longitude' in data) || (data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0));
+    }
+
+    function isValidUserSettings(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.unitSystem is string && data.unitSystem in ['km', 'm'] &&
+             data.themeMode is string && data.themeMode in ['dark', 'light'] &&
+             (!('secretPin' in data) || (data.secretPin is string && data.secretPin.matches('^[0-9]{4}$'))) &&
+             data.hiddenUserIds is list && data.hiddenUserIds.size() <= 200 &&
+             (data.hiddenUserIds.size() == 0 || data.hiddenUserIds[0] is string) &&
+             (!('verifiedEmail' in data) || (data.verifiedEmail is string && data.verifiedEmail.size() <= 120)) &&
+             (!('emailVerified' in data) || data.emailVerified is bool) &&
+             (!('otpEmail' in data) || (data.otpEmail is string && data.otpEmail.size() <= 120)) &&
+             (!('otpSalt' in data) || (data.otpSalt is string && data.otpSalt.size() <= 64)) &&
+             (!('otpHash' in data) || (data.otpHash is string && data.otpHash.size() <= 128)) &&
+             (!('otpExpiresAt' in data) || data.otpExpiresAt is timestamp) &&
+             (!('otpAttempts' in data) || (data.otpAttempts is int && data.otpAttempts >= 0 && data.otpAttempts <= 10)) &&
+             (!('otpLastSentAt' in data) || (data.otpLastSentAt is timestamp && data.otpLastSentAt <= request.time));
+    }
+
+    function isValidSecretPhoto(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.imageData is string && data.imageData.size() >= 10 && data.imageData.size() <= 500000;
+    }
+
+    function isValidTap(data) {
+      return data.fromUid is string && isValidId(data.fromUid) &&
+             data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 24 &&
+             data.toUid is string && isValidId(data.toUid) && data.toUid != data.fromUid;
+    }
+
+    function isValidChatRoom(data) {
+      return data.participants is list && data.participants.size() == 2 &&
+             data.participants[0] is string && data.participants[1] is string &&
+             data.participants[0] != data.participants[1] &&
+             data.lastMessage is string && data.lastMessage.size() >= 1 && data.lastMessage.size() <= 500 &&
+             data.lastSenderUid is string && (data.lastSenderUid in data.participants);
+    }
+
+    function isValidChatMessage(data) {
+      return data.participants is list && data.participants.size() == 2 &&
+             data.participants[0] is string && data.participants[1] is string &&
+             data.participants[0] != data.participants[1] &&
+             data.senderUid is string && (data.senderUid in data.participants) &&
+             data.recipientUid is string && (data.recipientUid in data.participants) &&
+             data.recipientUid != data.senderUid &&
+             data.msgType is string && data.msgType in ['text', 'photo', 'location'] &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             (!('imageData' in data) || (data.imageData is string && data.imageData.size() <= 500000)) &&
+             (!('locationDetail' in data) || (data.locationDetail is string && data.locationDetail.size() <= 200));
+    }
+
+    // --- 1. Public Discovery Profiles (Zero PII) ---
+    match /profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || existing().discoverable == true);
+      allow list: if isSignedIn() && resource.data.discoverable == true;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'userIdTag', 'displayName', 'age', 'bio', 'lookingFor', 'initials', 'gradientIndex', 'online', 'discoverable', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'userIdTag', 'displayName', 'age', 'bio', 'lookingFor', 'playRole', 'initials', 'gradientIndex', 'avatarBase64', 'online', 'discoverable', 'emailVerified', 'latitude', 'longitude', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['userIdTag', 'displayName', 'age', 'bio', 'lookingFor', 'playRole', 'initials', 'gradientIndex', 'avatarBase64', 'online', 'discoverable', 'emailVerified', 'latitude', 'longitude', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // --- 2. Private User Settings, PIN, Email OTP State & Hidden Users ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'unitSystem', 'themeMode', 'hiddenUserIds', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'unitSystem', 'themeMode', 'secretPin', 'hiddenUserIds', 'verifiedEmail', 'emailVerified', 'otpEmail', 'otpSalt', 'otpHash', 'otpExpiresAt', 'otpAttempts', 'otpLastSentAt', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserSettings(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserSettings(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['unitSystem', 'themeMode', 'secretPin', 'hiddenUserIds', 'verifiedEmail', 'emailVerified', 'otpEmail', 'otpSalt', 'otpHash', 'otpExpiresAt', 'otpAttempts', 'otpLastSentAt', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // --- 3. Secret Space Private Vault Photos (Owner-Only) ---
+      match /secret_photos/{photoId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(photoId);
+        allow list: if isOwner(userId) && isValidId(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(photoId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'imageData', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'imageData', 'createdAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         isValidSecretPhoto(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(photoId);
+      }
+    }
+
+    // --- 4. Taps Interaction Collection ---
+    match /taps/{tapId} {
+      allow get: if isSignedIn() && isValidId(tapId) && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow list: if isSignedIn() && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(tapId) &&
+                       isValidTap(incoming()) &&
+                       incoming().fromUid == request.auth.uid &&
+                       tapId == (request.auth.uid + '_' + incoming().toUid) &&
+                       incoming().keys().hasAll(['fromUid', 'fromName', 'toUid', 'createdAt']) &&
+                       incoming().keys().hasOnly(['fromUid', 'fromName', 'toUid', 'createdAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       exists(/databases/$(database)/documents/profiles/$(incoming().toUid));
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(tapId) && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    // --- 5. Direct Chat Rooms & Messages ---
+    match /chats/{chatId} {
+      allow get: if isSignedIn() && isValidId(chatId) && (request.auth.uid in existing().participants);
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.participants);
+
+      allow create: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       isValidChatRoom(incoming()) &&
+                       (request.auth.uid in incoming().participants) &&
+                       incoming().lastSenderUid == request.auth.uid &&
+                       incoming().keys().hasAll(['participants', 'lastMessage', 'lastSenderUid', 'createdAt', 'lastUpdated']) &&
+                       incoming().keys().hasOnly(['participants', 'lastMessage', 'lastSenderUid', 'createdAt', 'lastUpdated']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().lastUpdated is timestamp && incoming().lastUpdated <= request.time;
+
+      allow update: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       (request.auth.uid in existing().participants) &&
+                       isValidChatRoom(incoming()) &&
+                       incoming().participants == existing().participants &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().lastSenderUid == request.auth.uid &&
+                       incoming().lastUpdated is timestamp && incoming().lastUpdated <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderUid', 'lastUpdated']);
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && (request.auth.uid in existing().participants);
+        allow list: if isSignedIn() && isValidId(chatId) && (request.auth.uid in resource.data.participants);
+
+        allow create: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         isValidChatMessage(incoming()) &&
+                         incoming().senderUid == request.auth.uid &&
+                         (request.auth.uid in incoming().participants) &&
+                         incoming().keys().hasAll(['participants', 'senderUid', 'recipientUid', 'msgType', 'text', 'createdAt']) &&
+                         incoming().keys().hasOnly(['participants', 'senderUid', 'recipientUid', 'msgType', 'text', 'imageData', 'locationDetail', 'createdAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         existsAfter(/databases/$(database)/documents/chats/$(chatId)) &&
+                         getAfter(/databases/$(database)/documents/chats/$(chatId)).data.participants == incoming().participants;
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}

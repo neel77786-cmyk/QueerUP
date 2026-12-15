@@ -1,0 +1,29 @@
+<resources>
+    <string name="app_name">QueerUp</string>
+    <string name="tagline">Modern Queer Social Network</string>
+    <string name="sign_in_headline">Connect nearby. Keep it real.</string>
+    <string name="sign_in_subheadline">Meet real queer men and folks nearby with live discovery, instant taps, direct chat, and your private Secret Space.</string>
+    <string name="sign_in_with_google">Continue with Google</string>
+    <string name="age_confirmation_note">18+ adults only. By continuing, you agree to keep QueerUp respectful and safe.</string>
+    <string name="onboarding_title">Create Account</string>
+    <string name="onboarding_subtitle">Generate your User ID, verify your email, and set your role &amp; age</string>
+    <string name="nav_nearby">Nearby</string>
+    <string name="nav_taps">Taps</string>
+    <string name="nav_chats">Chats</string>
+    <string name="nav_secret">Secret</string>
+    <string name="online_only_on">Online Only: ON</string>
+    <string name="online_only_off">Online Only: OFF</string>
+    <string name="my_profile">My Profile</string>
+    <string name="settings_title">Settings</string>
+    <string name="secret_space_title">Secret Space</string>
+    <string name="secret_space_subtitle">Private Cloud Vault • 4-Digit PIN</string>
+    <string name="secret_shield_active">Screen Security Protection Active</string>
+    <string name="empty_nearby">No members nearby matching your filters right now.</string>
+    <string name="empty_taps">No taps yet. Open a profile and send a Tap!</string>
+    <string name="empty_chats">No active chats yet. Open a profile to start talking.</string>
+    <string name="empty_secret">Your Secret Vault is empty. Upload private photos securely.</string>
+    <string name="sign_out">Log Out</string>
+    <string name="email_otp_title">Email Verification</string>
+    <string name="email_otp_headline">Verify Your Email</string>
+    <string name="email_otp_subtitle">Confirm your signed-in email via Firebase Auth to display a verified badge.</string>
+</resources>

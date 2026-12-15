@@ -1,0 +1,130 @@
+{
+  "entities": {
+    "DiscoveryProfile": {
+      "title": "DiscoveryProfile",
+      "description": "Public non-PII dating profile visible in the QueerUp discovery grid.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated Firebase UID matching document ID." },
+        "userIdTag": { "type": "string", "description": "Unique QueerUp handle tag like @QU_AB12CD." },
+        "displayName": { "type": "string", "description": "Public display name (1-24 chars)." },
+        "age": { "type": "integer", "description": "Adult age (18-99)." },
+        "bio": { "type": "string", "description": "Short bio (max 160 chars)." },
+        "lookingFor": { "type": "string", "enum": ["Dates", "Friends & Chat", "Networking", "Right Now"], "description": "Connection intent." },
+        "playRole": { "type": "string", "enum": ["", "Top", "Bottom", "Versatile", "Vers Top", "Vers Bottom"], "description": "Optional play role." },
+        "initials": { "type": "string", "description": "Two-letter avatar fallback initials." },
+        "gradientIndex": { "type": "integer", "description": "Index selecting avatar gradient palette." },
+        "avatarBase64": { "type": "string", "description": "Optional compressed JPEG base64 avatar thumbnail." },
+        "online": { "type": "boolean", "description": "Whether the user is currently online." },
+        "discoverable": { "type": "boolean", "description": "Whether profile appears in Nearby discovery queries." },
+        "emailVerified": { "type": "boolean", "description": "Whether the user completed Email OTP verification." },
+        "latitude": { "type": "number", "description": "Optional approximate latitude for distance computation." },
+        "longitude": { "type": "number", "description": "Optional approximate longitude for distance computation." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "userIdTag", "displayName", "age", "bio", "lookingFor", "initials", "gradientIndex", "online", "discoverable", "createdAt", "updatedAt"]
+    },
+    "UserAccountSettings": {
+      "title": "UserAccountSettings",
+      "description": "Private user-owned settings, Secret Space PIN, Email OTP state, and hidden profile IDs.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase UID." },
+        "unitSystem": { "type": "string", "enum": ["km", "m"], "description": "Preferred distance unit." },
+        "themeMode": { "type": "string", "enum": ["dark", "light"], "description": "Preferred Beetroot Dark or Rose Light theme." },
+        "secretPin": { "type": "string", "description": "Optional 4-digit Secret Space PIN." },
+        "hiddenUserIds": { "type": "array", "description": "Bounded list of hidden user IDs (max 200)." },
+        "verifiedEmail": { "type": "string", "description": "Owner verified email address." },
+        "emailVerified": { "type": "boolean", "description": "Whether owner email is OTP-verified." },
+        "otpEmail": { "type": "string", "description": "Target email for pending OTP verification." },
+        "otpSalt": { "type": "string", "description": "Random hex salt for OTP SHA-256 hash." },
+        "otpHash": { "type": "string", "description": "Salted SHA-256 hash of pending 6-digit OTP." },
+        "otpExpiresAt": { "type": "string", "format": "date-time", "description": "Expiration timestamp for pending OTP." },
+        "otpAttempts": { "type": "integer", "description": "Failed verification attempts for current OTP." },
+        "otpLastSentAt": { "type": "string", "format": "date-time", "description": "Server timestamp when last OTP email was sent." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "unitSystem", "themeMode", "hiddenUserIds", "createdAt", "updatedAt"]
+    },
+    "SecretPhoto": {
+      "title": "SecretPhoto",
+      "description": "Owner-only private vault photo stored under user subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase UID." },
+        "imageData": { "type": "string", "description": "Compressed base64 JPEG payload." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." }
+      },
+      "required": ["userId", "imageData", "createdAt"]
+    },
+    "Tap": {
+      "title": "Tap",
+      "description": "Heart tap interaction from one user to another.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string", "description": "Sender Firebase UID." },
+        "fromName": { "type": "string", "description": "Sender display name." },
+        "toUid": { "type": "string", "description": "Recipient Firebase UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." }
+      },
+      "required": ["fromUid", "fromName", "toUid", "createdAt"]
+    },
+    "ChatRoom": {
+      "title": "ChatRoom",
+      "description": "Direct 1-on-1 chat metadata shared by two participants.",
+      "type": "object",
+      "properties": {
+        "participants": { "type": "array", "description": "Sorted two-element array of participant UIDs." },
+        "lastMessage": { "type": "string", "description": "Preview of last sent message." },
+        "lastSenderUid": { "type": "string", "description": "UID of the last message sender." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "lastUpdated": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["participants", "lastMessage", "lastSenderUid", "createdAt", "lastUpdated"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a direct chat room.",
+      "type": "object",
+      "properties": {
+        "participants": { "type": "array", "description": "Denormalized two-element array of participant UIDs." },
+        "senderUid": { "type": "string", "description": "Sender Firebase UID." },
+        "recipientUid": { "type": "string", "description": "Recipient Firebase UID." },
+        "msgType": { "type": "string", "enum": ["text", "photo", "location"], "description": "Message payload type." },
+        "text": { "type": "string", "description": "Message text or caption." },
+        "imageData": { "type": "string", "description": "Optional compressed base64 photo." },
+        "locationDetail": { "type": "string", "description": "Optional shared location summary." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." }
+      },
+      "required": ["participants", "senderUid", "recipientUid", "msgType", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/DiscoveryProfile" },
+      "description": "Public non-PII discovery profiles."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccountSettings" },
+      "description": "Private user settings, PIN, Email OTP state, and hidden user list."
+    },
+    "/users/{userId}/secret_photos/{photoId}": {
+      "schema": { "$ref": "#/entities/SecretPhoto" },
+      "description": "Owner-only private Secret Space photos."
+    },
+    "/taps/{tapId}": {
+      "schema": { "$ref": "#/entities/Tap" },
+      "description": "Sent and received Taps between users."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatRoom" },
+      "description": "Direct chat room metadata."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Direct chat messages with denormalized participant UIDs."
+    }
+  }
+}

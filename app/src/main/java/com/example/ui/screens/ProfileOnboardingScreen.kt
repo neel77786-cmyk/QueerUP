@@ -1,0 +1,648 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.QueerUpConstants
+import com.example.data.buildInitials
+import com.example.data.generateRandomUserTag
+import com.example.data.generateUserTag
+import com.example.ui.QueerUpViewModel
+import com.example.ui.components.BeetrootCard
+import com.example.ui.components.PolicyTab
+import com.example.ui.components.ProfileAvatar
+import com.example.ui.components.TermsAndPolicyDialog
+import com.example.util.ImageUtils
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ProfileOnboardingScreen(
+    currentUserId: String,
+    defaultDisplayName: String,
+    verificationState: QueerUpViewModel.EmailVerificationUiState = QueerUpViewModel.EmailVerificationUiState(),
+    isEmailVerified: Boolean = false,
+    verifiedEmail: String? = null,
+    onVerifyOrSendEmail: () -> Unit = {},
+    onCheckVerificationStatus: () -> Unit = {},
+    onOpenEmailOtp: () -> Unit = {},
+    onSaveProfile: (
+        displayName: String,
+        age: Int,
+        bio: String,
+        lookingFor: String,
+        playRole: String,
+        avatarBase64: String?,
+        userIdTag: String,
+        onDone: (Boolean) -> Unit
+    ) -> Unit,
+    onSignOutClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+
+    var generatedUserId by remember(currentUserId) { mutableStateOf(generateUserTag(currentUserId)) }
+    var copiedId by remember { mutableStateOf(false) }
+
+    var displayName by remember { mutableStateOf(defaultDisplayName.take(24)) }
+    var ageText by remember { mutableStateOf("24") }
+    var lookingFor by remember { mutableStateOf("Dates") }
+    var playRole by remember { mutableStateOf("") }
+    var bio by remember { mutableStateOf("") }
+    var avatarBase64 by remember { mutableStateOf<String?>(null) }
+
+    var acceptedTerms by remember { mutableStateOf(false) }
+    var activePolicyTab by remember { mutableStateOf<PolicyTab?>(null) }
+
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val encoded = ImageUtils.encodeUriToBase64Jpeg(context, uri, maxDimension = 360, quality = 70)
+                if (encoded != null) {
+                    avatarBase64 = encoded
+                } else {
+                    errorMsg = "Could not load selected photo."
+                }
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        BeetrootCard(
+            modifier = Modifier
+                .widthIn(max = 540.dp)
+                .fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    ProfileAvatar(
+                        initials = buildInitials(displayName),
+                        gradientIndex = abs(currentUserId.hashCode()) % 7,
+                        avatarBase64 = avatarBase64,
+                        online = true,
+                        size = 68.dp,
+                        modifier = Modifier
+                            .clickable {
+                                photoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                            .testTag("onboarding_avatar_picker")
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.onboarding_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.onboarding_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                photoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier.testTag("onboarding_upload_photo_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AddAPhoto,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (avatarBase64 == null) "Add Photo" else "Change Photo")
+                        }
+                    }
+                }
+
+                // Generated User ID Card
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Badge,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "GENERATED USER ID",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = generatedUserId,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.testTag("onboarding_generated_user_id")
+                                )
+                                if (copiedId) {
+                                    Text(
+                                        text = "Copied to clipboard",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    generatedUserId = generateRandomUserTag()
+                                    copiedId = false
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("onboarding_regenerate_id_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Generate new User ID",
+                                    tint = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(generatedUserId))
+                                    copiedId = true
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("onboarding_copy_id_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = "Copy User ID"
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Name & Age
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = displayName,
+                        onValueChange = { if (it.length <= 24) displayName = it },
+                        label = { Text("Display Name") },
+                        placeholder = { Text("e.g. Aarav") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1.7f)
+                            .testTag("onboarding_name_input")
+                    )
+
+                    OutlinedTextField(
+                        value = ageText,
+                        onValueChange = { input ->
+                            val digits = input.filter { it.isDigit() }.take(2)
+                            ageText = digits
+                        },
+                        label = { Text("Age (18+)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("onboarding_age_input")
+                    )
+                }
+
+                // Role Play Selection
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Role Play",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        QueerUpConstants.PLAY_ROLE_OPTIONS.forEach { option ->
+                            val label = option.ifEmpty { "Prefer not to say" }
+                            FilterChip(
+                                selected = playRole == option,
+                                onClick = { playRole = option },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag(
+                                    "onboarding_role_${label.lowercase().replace(" ", "_")}"
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Looking For Selection
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Looking For",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        QueerUpConstants.LOOKING_FOR_OPTIONS.forEach { option ->
+                            FilterChip(
+                                selected = lookingFor == option,
+                                onClick = { lookingFor = option },
+                                label = { Text(option) },
+                                modifier = Modifier.testTag("onboarding_intent_${option.lowercase().replace(" ", "_")}")
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = bio,
+                    onValueChange = { if (it.length <= 160) bio = it },
+                    label = { Text("Short Bio (Optional)") },
+                    placeholder = { Text("Tell nearby people a little about yourself...") },
+                    minLines = 2,
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("onboarding_bio_input")
+                )
+
+                // Inline Firebase Email Verification Section
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isEmailVerified) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f)
+                        else MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = if (isEmailVerified) Icons.Default.Verified else Icons.Default.MarkEmailRead,
+                                    contentDescription = null,
+                                    tint = if (isEmailVerified) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = if (isEmailVerified) "Email Verified" else "Email Verification",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (isEmailVerified && !verifiedEmail.isNullOrBlank()) {
+                                            verifiedEmail
+                                        } else {
+                                            verificationState.targetEmail.ifBlank {
+                                                "Verify your signed-in email via Firebase Auth"
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isEmailVerified) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = onOpenEmailOtp,
+                                modifier = Modifier.testTag("onboarding_verify_email_button")
+                            ) {
+                                Text(if (isEmailVerified) "View" else "Full View")
+                            }
+                        }
+
+                        if (!isEmailVerified) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onVerifyOrSendEmail,
+                                    enabled = !verificationState.isBusy &&
+                                        verificationState.cooldownSeconds == 0,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("onboarding_send_verification_button")
+                                ) {
+                                    if (verificationState.isBusy) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Checking...")
+                                    } else if (verificationState.cooldownSeconds > 0) {
+                                        Text("Resend (${verificationState.cooldownSeconds}s)")
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (verificationState.verificationSent) "Resend Link" else "Verify Email")
+                                    }
+                                }
+
+                                OutlinedButton(
+                                    onClick = onCheckVerificationStatus,
+                                    enabled = !verificationState.isBusy,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("onboarding_check_verification_button")
+                                ) {
+                                    Text("Check Status")
+                                }
+                            }
+
+                            if (!verificationState.errorMessage.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = verificationState.errorMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            } else if (!verificationState.successMessage.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = verificationState.successMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.tertiary,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Terms & Conditions & Privacy Policy Acceptance
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { acceptedTerms = !acceptedTerms }
+                        ) {
+                            Checkbox(
+                                checked = acceptedTerms,
+                                onCheckedChange = { acceptedTerms = it },
+                                modifier = Modifier.testTag("onboarding_age_checkbox")
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "I confirm I am 18+ and accept QueerUp's Terms & Conditions and Privacy Policy.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Gavel,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            TextButton(
+                                onClick = { activePolicyTab = PolicyTab.TERMS },
+                                modifier = Modifier.testTag("onboarding_terms_link")
+                            ) {
+                                Text("Terms & Conditions")
+                            }
+                            TextButton(
+                                onClick = { activePolicyTab = PolicyTab.PRIVACY },
+                                modifier = Modifier.testTag("onboarding_privacy_link")
+                            ) {
+                                Text("Privacy Policy")
+                            }
+                        }
+                    }
+                }
+
+                if (errorMsg != null) {
+                    Text(
+                        text = errorMsg ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        val trimmedName = displayName.trim()
+                        val age = ageText.toIntOrNull() ?: 0
+                        when {
+                            trimmedName.isEmpty() -> errorMsg = "Please enter your display name."
+                            age < 18 || age > 99 -> errorMsg = "You must be between 18 and 99 years old."
+                            !acceptedTerms -> errorMsg = "Please confirm you are 18+ and accept the Terms & Conditions."
+                            else -> {
+                                errorMsg = null
+                                isSaving = true
+                                val finalBio = bio.trim().ifEmpty { "Looking for $lookingFor" }
+                                onSaveProfile(
+                                    trimmedName,
+                                    age,
+                                    finalBio,
+                                    lookingFor,
+                                    playRole,
+                                    avatarBase64,
+                                    generatedUserId
+                                ) { ok ->
+                                    isSaving = false
+                                    if (!ok) errorMsg = "Could not create account. Please try again."
+                                }
+                            }
+                        }
+                    },
+                    enabled = !isSaving,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("onboarding_submit_button")
+                ) {
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("Create Account & Enter QueerUp")
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onSignOutClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("onboarding_signout_button")
+                ) {
+                    Text("Switch Google Account")
+                }
+            }
+        }
+    }
+
+    activePolicyTab?.let { tab ->
+        TermsAndPolicyDialog(
+            initialTab = tab,
+            onAccept = { acceptedTerms = true },
+            onDismiss = { activePolicyTab = null }
+        )
+    }
+}

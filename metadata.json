@@ -1,0 +1,6 @@
+{
+  "name": "QueerUp",
+  "description": "Modern queer & gay dating and social connection app with nearby discovery, taps, real-time chat, and a PIN-protected Secret Space vault.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

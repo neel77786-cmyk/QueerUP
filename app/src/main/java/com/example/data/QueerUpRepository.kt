@@ -1,0 +1,656 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.R
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import kotlin.math.abs
+
+private val Context.queerUpDataStore: DataStore<Preferences> by preferencesDataStore(name = "queerup_prefs")
+
+class QueerUpRepository(
+    private val db: FirebaseFirestore,
+    private val appContext: Context? = null,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        db = FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        ),
+        appContext = context.applicationContext
+    )
+
+    private val themePrefKey = stringPreferencesKey("theme_mode")
+    private val unitPrefKey = stringPreferencesKey("unit_system")
+
+    private fun requireUserId(): String {
+        return auth.currentUser?.uid
+            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+    }
+
+    // --- Local Instant Preferences (Theme / Unit fallback before Firestore hydrates) ---
+
+    fun observeCachedThemeMode(): Flow<ThemeMode> {
+        val ctx = appContext ?: return flow { emit(ThemeMode.DARK) }
+        return ctx.queerUpDataStore.data.map { prefs ->
+            ThemeMode.fromWire(prefs[themePrefKey])
+        }
+    }
+
+    suspend fun cacheThemeMode(mode: ThemeMode) {
+        appContext?.queerUpDataStore?.edit { it[themePrefKey] = mode.wire }
+    }
+
+    suspend fun cacheUnitSystem(unit: UnitSystem) {
+        appContext?.queerUpDataStore?.edit { it[unitPrefKey] = unit.wire }
+    }
+
+    // --- Firestore Real-Time Streams ---
+
+    fun observeMyProfile(userId: String): Flow<DiscoveryProfile?> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        val path = "profiles/$uid"
+        emitAll(
+            db.collection("profiles").document(uid)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            DiscoveryProfile::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    } else null
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.GET, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeDiscoverableProfiles(): Flow<List<DiscoveryProfile>> = flow {
+        val uid = requireUserId()
+        val path = "profiles"
+        emitAll(
+            db.collection("profiles")
+                .whereEqualTo("discoverable", true)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        DiscoveryProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeUserSettings(userId: String): Flow<UserAccountSettings?> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        val path = "users/$uid"
+        emitAll(
+            db.collection("users").document(uid)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            UserAccountSettings::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    } else null
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.GET, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeSecretPhotos(userId: String): Flow<List<SecretPhoto>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        val path = "users/$uid/secret_photos"
+        emitAll(
+            db.collection("users").document(uid).collection("secret_photos")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        SecretPhoto::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeSentTaps(userId: String): Flow<List<TapRecord>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        val path = "taps"
+        emitAll(
+            db.collection("taps")
+                .whereEqualTo("fromUid", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        TapRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeIncomingTaps(userId: String): Flow<List<TapRecord>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        val path = "taps"
+        emitAll(
+            db.collection("taps")
+                .whereEqualTo("toUid", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        TapRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeChatRooms(userId: String): Flow<List<ChatRoom>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        val path = "chats"
+        emitAll(
+            db.collection("chats")
+                .whereArrayContains("participants", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        ChatRoom::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.lastUpdated?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeChatMessages(chatId: String, userId: String): Flow<List<ChatMessage>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        require(chatId.isNotBlank()) { "Chat ID required" }
+        val path = "chats/$chatId/messages"
+        emitAll(
+            db.collection("chats").document(chatId).collection("messages")
+                .whereArrayContains("participants", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        ChatMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedBy {
+                        val ts = it.createdAt
+                        (ts?.seconds ?: Long.MAX_VALUE) * 1_000_000_000L + (ts?.nanoseconds ?: 0)
+                    }
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    // --- Profile Mutations ---
+
+    suspend fun saveProfile(
+        displayName: String,
+        age: Int,
+        bio: String,
+        lookingFor: String,
+        playRole: String,
+        online: Boolean,
+        discoverable: Boolean,
+        avatarBase64: String? = null,
+        location: LocationCoords? = null,
+        userIdTag: String? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        val docPath = "profiles/$uid"
+        return try {
+            val cleanName = displayName.trim().take(24)
+            require(cleanName.isNotEmpty()) { "Display name is required." }
+            require(age in 18..99) { "You must be 18 or older." }
+            val cleanBio = bio.trim().take(160)
+            val safeLookingFor = if (lookingFor in QueerUpConstants.LOOKING_FOR_OPTIONS) lookingFor else "Dates"
+            val safePlayRole = if (playRole in QueerUpConstants.PLAY_ROLE_OPTIONS) playRole else ""
+            val cleanCustomTag = userIdTag?.trim()?.take(24)?.takeIf { it.length in 4..24 }
+            val safeTag = cleanCustomTag ?: generateUserTag(uid)
+            val initials = buildInitials(cleanName)
+            val gradientIdx = abs(uid.hashCode()) % 7
+
+            val docRef = db.collection("profiles").document(uid)
+            val existingSnap = docRef.get().await()
+
+            if (!existingSnap.exists()) {
+                ensureUserSettingsInitialized(uid)
+                val settingsSnap = db.collection("users").document(uid).get().await()
+                val alreadyVerified = settingsSnap.getBoolean("emailVerified") == true ||
+                    auth.currentUser?.isEmailVerified == true
+                val createMap = mutableMapOf<String, Any>(
+                    "userId" to uid,
+                    "userIdTag" to safeTag,
+                    "displayName" to cleanName,
+                    "age" to age.toLong(),
+                    "bio" to cleanBio,
+                    "lookingFor" to safeLookingFor,
+                    "playRole" to safePlayRole,
+                    "initials" to initials,
+                    "gradientIndex" to gradientIdx.toLong(),
+                    "online" to online,
+                    "discoverable" to discoverable,
+                    "emailVerified" to alreadyVerified,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!avatarBase64.isNullOrBlank() && avatarBase64.length <= 300_000) {
+                    createMap["avatarBase64"] = avatarBase64
+                }
+                if (location != null) {
+                    createMap["latitude"] = location.latitude
+                    createMap["longitude"] = location.longitude
+                }
+                docRef.set(createMap).await()
+            } else {
+                val updateMap = mutableMapOf<String, Any>(
+                    "displayName" to cleanName,
+                    "age" to age.toLong(),
+                    "bio" to cleanBio,
+                    "lookingFor" to safeLookingFor,
+                    "playRole" to safePlayRole,
+                    "initials" to initials,
+                    "online" to online,
+                    "discoverable" to discoverable,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanCustomTag != null) {
+                    updateMap["userIdTag"] = cleanCustomTag
+                }
+                if (!avatarBase64.isNullOrBlank() && avatarBase64.length <= 300_000) {
+                    updateMap["avatarBase64"] = avatarBase64
+                }
+                if (location != null) {
+                    updateMap["latitude"] = location.latitude
+                    updateMap["longitude"] = location.longitude
+                }
+                docRef.update(updateMap).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePresenceAndLocation(online: Boolean, location: LocationCoords?): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val docPath = "profiles/$uid"
+        return try {
+            val docRef = db.collection("profiles").document(uid)
+            val snap = docRef.get().await()
+            if (!snap.exists()) return Result.success(Unit)
+            val updateMap = mutableMapOf<String, Any>(
+                "online" to online,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (location != null) {
+                updateMap["latitude"] = location.latitude
+                updateMap["longitude"] = location.longitude
+            }
+            docRef.update(updateMap).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- User Settings, PIN & Hidden Users ---
+
+    private suspend fun ensureUserSettingsInitialized(uid: String) {
+        val ref = db.collection("users").document(uid)
+        val snap = ref.get().await()
+        if (!snap.exists()) {
+            val user = auth.currentUser
+            val verified = user?.isEmailVerified == true
+            val email = user?.email?.trim()?.lowercase()?.take(120)
+            val initPayload = buildMap<String, Any> {
+                put("userId", uid)
+                put("unitSystem", "km")
+                put("themeMode", "dark")
+                put("hiddenUserIds", emptyList<String>())
+                if (verified && !email.isNullOrBlank()) {
+                    put("emailVerified", true)
+                    put("verifiedEmail", email)
+                }
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
+            ref.set(initPayload).await()
+        }
+    }
+
+    suspend fun updateSettings(
+        unitSystem: UnitSystem? = null,
+        themeMode: ThemeMode? = null,
+        secretPin: String? = null,
+        hiddenUserIds: List<String>? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        val docPath = "users/$uid"
+        return try {
+            ensureUserSettingsInitialized(uid)
+            val updateMap = mutableMapOf<String, Any>(
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (unitSystem != null) {
+                updateMap["unitSystem"] = unitSystem.wire
+                cacheUnitSystem(unitSystem)
+            }
+            if (themeMode != null) {
+                updateMap["themeMode"] = themeMode.wire
+                cacheThemeMode(themeMode)
+            }
+            if (secretPin != null) {
+                require(secretPin.matches(Regex("^[0-9]{4}$"))) { "PIN must be 4 digits." }
+                updateMap["secretPin"] = secretPin
+            }
+            if (hiddenUserIds != null) {
+                updateMap["hiddenUserIds"] = hiddenUserIds.distinct().take(200)
+            }
+            db.collection("users").document(uid).update(updateMap).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Firebase Email Verification ---
+
+    suspend fun sendOrSyncEmailVerification(): Result<Boolean> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        val uid = user.uid
+        val docPath = "users/$uid"
+        return try {
+            user.reload().await()
+            ensureUserSettingsInitialized(uid)
+            val refreshedUser = auth.currentUser ?: user
+            if (refreshedUser.isEmailVerified) {
+                persistVerifiedEmail(uid, refreshedUser.email)
+                Result.success(true)
+            } else {
+                refreshedUser.sendEmailVerification().await()
+                Result.success(false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is FirebaseFirestoreException) {
+                handleFirestoreError(e, OperationType.UPDATE, docPath)
+            }
+            Result.failure(e)
+        }
+    }
+
+    suspend fun checkEmailVerificationStatus(): Result<Boolean> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        val uid = user.uid
+        val docPath = "users/$uid"
+        return try {
+            user.reload().await()
+            ensureUserSettingsInitialized(uid)
+            val refreshedUser = auth.currentUser ?: user
+            if (refreshedUser.isEmailVerified) {
+                persistVerifiedEmail(uid, refreshedUser.email)
+                Result.success(true)
+            } else {
+                Result.success(false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is FirebaseFirestoreException) {
+                handleFirestoreError(e, OperationType.UPDATE, docPath)
+            }
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun persistVerifiedEmail(uid: String, rawEmail: String?) {
+        val cleanEmail = rawEmail?.trim()?.lowercase()?.take(120).orEmpty()
+        val userRef = db.collection("users").document(uid)
+        val profileRef = db.collection("profiles").document(uid)
+        val profileExists = profileRef.get().await().exists()
+        val batch = db.batch()
+        val userUpdates = buildMap<String, Any> {
+            put("emailVerified", true)
+            if (cleanEmail.isNotBlank()) put("verifiedEmail", cleanEmail)
+            put("updatedAt", FieldValue.serverTimestamp())
+        }
+        batch.update(userRef, userUpdates)
+        if (profileExists) {
+            batch.update(
+                profileRef,
+                mapOf(
+                    "emailVerified" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+        batch.commit().await()
+    }
+
+    // --- Secret Space Photos ---
+
+    suspend fun addSecretPhoto(imageDataBase64: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        val docRef = db.collection("users").document(uid).collection("secret_photos").document()
+        return try {
+            require(imageDataBase64.length in 10..500_000) { "Image size exceeds private vault limit." }
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "imageData" to imageDataBase64,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSecretPhoto(photoId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        val docPath = "users/$uid/secret_photos/$photoId"
+        return try {
+            require(photoId.isNotBlank()) { "Photo ID required" }
+            db.collection("users").document(uid).collection("secret_photos").document(photoId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Taps ---
+
+    suspend fun toggleTap(targetUid: String, myDisplayName: String, currentlyTapped: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        val tapId = "${uid}_${targetUid}"
+        val docRef = db.collection("taps").document(tapId)
+        return try {
+            require(targetUid.isNotBlank() && targetUid != uid) { "Invalid tap target." }
+            if (currentlyTapped) {
+                docRef.delete().await()
+            } else {
+                val safeName = myDisplayName.trim().ifEmpty { "Member" }.take(24)
+                docRef.set(
+                    mapOf(
+                        "fromUid" to uid,
+                        "fromName" to safeName,
+                        "toUid" to targetUid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (currentlyTapped) OperationType.DELETE else OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Direct Chat Atomic WriteBatch ---
+
+    suspend fun sendMessage(
+        recipientUid: String,
+        msgType: String,
+        text: String,
+        imageData: String? = null,
+        locationDetail: String? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        val chatId = getChatRoomId(uid, recipientUid)
+        val chatRef = db.collection("chats").document(chatId)
+        val msgRef = chatRef.collection("messages").document()
+        return try {
+            require(recipientUid.isNotBlank() && recipientUid != uid) { "Invalid recipient." }
+            val cleanText = text.trim().take(1000)
+            require(cleanText.isNotEmpty()) { "Message cannot be empty." }
+            require(msgType in listOf("text", "photo", "location")) { "Unsupported message type." }
+            if (imageData != null) require(imageData.length <= 500_000) { "Photo too large." }
+            if (locationDetail != null) require(locationDetail.length <= 200) { "Location text too long." }
+
+            val participants = listOf(uid, recipientUid).sorted()
+            val previewText = when (msgType) {
+                "photo" -> "📷 Photo"
+                "location" -> "📍 Location Shared"
+                else -> cleanText
+            }.take(500)
+
+            val existingChat = chatRef.get().await()
+            val batch = db.batch()
+            if (!existingChat.exists()) {
+                batch.set(
+                    chatRef,
+                    mapOf(
+                        "participants" to participants,
+                        "lastMessage" to previewText,
+                        "lastSenderUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "lastUpdated" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                batch.update(
+                    chatRef,
+                    mapOf(
+                        "lastMessage" to previewText,
+                        "lastSenderUid" to uid,
+                        "lastUpdated" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            val msgPayload = buildMap<String, Any> {
+                put("participants", participants)
+                put("senderUid", uid)
+                put("recipientUid", recipientUid)
+                put("msgType", msgType)
+                put("text", cleanText)
+                if (imageData != null) put("imageData", imageData)
+                if (locationDetail != null) put("locationDetail", locationDetail)
+                put("createdAt", FieldValue.serverTimestamp())
+            }
+
+            batch.set(msgRef, msgPayload)
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, msgRef.path)
+            Result.failure(e)
+        }
+    }
+
+    private fun logStreamError(error: Throwable, op: OperationType, path: String, expectedUid: String) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) return
+        val exceptionToLog = firestoreError ?: (error as? Exception)
+        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+            handleFirestoreError(exceptionToLog, op, path)
+        }
+    }
+}

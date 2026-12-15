@@ -1,0 +1,650 @@
+package com.example.ui
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AgeFilter
+import com.example.data.ChatMessage
+import com.example.data.ChatRoom
+import com.example.data.DiscoveryProfile
+import com.example.data.DistanceFilter
+import com.example.data.InAppNotification
+import com.example.data.LocationCoords
+import com.example.data.QueerUpRepository
+import com.example.data.SecretPhoto
+import com.example.data.TapRecord
+import com.example.data.ThemeMode
+import com.example.data.UiState
+import com.example.data.UnitSystem
+import com.example.data.UserAccountSettings
+import com.example.data.computeDistanceMeters
+import com.example.data.getChatRoomId
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class QueerUpViewModel(
+    private val repository: QueerUpRepository,
+    val currentUserId: String
+) : ViewModel() {
+
+    // --- Core Firestore Streams (Two-Tier Unwrapping) ---
+
+    val myProfileState: StateFlow<UiState<DiscoveryProfile?>> =
+        repository.observeMyProfile(currentUserId)
+            .toUiStateFlow("observeMyProfile")
+
+    val allProfilesState: StateFlow<UiState<List<DiscoveryProfile>>> =
+        repository.observeDiscoverableProfiles()
+            .toUiStateFlow("observeDiscoverableProfiles")
+
+    val userSettingsState: StateFlow<UiState<UserAccountSettings?>> =
+        repository.observeUserSettings(currentUserId)
+            .toUiStateFlow("observeUserSettings")
+
+    val sentTapsState: StateFlow<UiState<List<TapRecord>>> =
+        repository.observeSentTaps(currentUserId)
+            .toUiStateFlow("observeSentTaps")
+
+    val incomingTapsState: StateFlow<UiState<List<TapRecord>>> =
+        repository.observeIncomingTaps(currentUserId)
+            .toUiStateFlow("observeIncomingTaps")
+
+    val chatRoomsState: StateFlow<UiState<List<ChatRoom>>> =
+        repository.observeChatRooms(currentUserId)
+            .toUiStateFlow("observeChatRooms")
+
+    val secretPhotosState: StateFlow<UiState<List<SecretPhoto>>> =
+        repository.observeSecretPhotos(currentUserId)
+            .toUiStateFlow("observeSecretPhotos")
+
+    // --- Active Chat Stream ---
+
+    private val _activeChatPeerId = MutableStateFlow<String?>(null)
+    val activeChatPeerId: StateFlow<String?> = _activeChatPeerId.asStateFlow()
+
+    val activeChatMessages: StateFlow<UiState<List<ChatMessage>>> =
+        _activeChatPeerId.flatMapLatest { peerId ->
+            if (peerId.isNullOrBlank()) {
+                flowOf<UiState<List<ChatMessage>>>(UiState.Success(emptyList()))
+            } else {
+                val chatId = getChatRoomId(currentUserId, peerId)
+                repository.observeChatMessages(chatId, currentUserId)
+                    .map<List<ChatMessage>, UiState<List<ChatMessage>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        val rootError = firestoreError ?: error
+                        Log.w(TAG, "Error observing chat messages", rootError)
+                        emit(UiState.Error(rootError.localizedMessage ?: "Failed to load messages"))
+                    }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    // --- Filters, Location & UI Controls ---
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _onlineOnly = MutableStateFlow(false)
+    val onlineOnly: StateFlow<Boolean> = _onlineOnly.asStateFlow()
+
+    private val _ageFilter = MutableStateFlow(AgeFilter.ALL)
+    val ageFilter: StateFlow<AgeFilter> = _ageFilter.asStateFlow()
+
+    private val _distanceFilter = MutableStateFlow(DistanceFilter.ALL)
+    val distanceFilter: StateFlow<DistanceFilter> = _distanceFilter.asStateFlow()
+
+    private val _myLocation = MutableStateFlow<LocationCoords?>(null)
+    val myLocation: StateFlow<LocationCoords?> = _myLocation.asStateFlow()
+
+    private val _selectedProfileId = MutableStateFlow<String?>(null)
+    val selectedProfileId: StateFlow<String?> = _selectedProfileId.asStateFlow()
+
+    private val _actionError = MutableStateFlow<String?>(null)
+    val actionError: StateFlow<String?> = _actionError.asStateFlow()
+
+    private val _notification = MutableStateFlow<InAppNotification?>(null)
+    val notification: StateFlow<InAppNotification?> = _notification.asStateFlow()
+
+    // --- Secret Space Lock & 60s Countdown ---
+
+    private val _isSecretUnlocked = MutableStateFlow(false)
+    val isSecretUnlocked: StateFlow<Boolean> = _isSecretUnlocked.asStateFlow()
+
+    private val _secretSecondsLeft = MutableStateFlow(60)
+    val secretSecondsLeft: StateFlow<Int> = _secretSecondsLeft.asStateFlow()
+
+    // --- Firebase Email Verification State ---
+
+    data class EmailVerificationUiState(
+        val targetEmail: String = "",
+        val cooldownSeconds: Int = 0,
+        val isBusy: Boolean = false,
+        val verificationSent: Boolean = false,
+        val errorMessage: String? = null,
+        val successMessage: String? = null
+    )
+
+    private val _emailVerificationState = MutableStateFlow(EmailVerificationUiState())
+    val emailVerificationState: StateFlow<EmailVerificationUiState> = _emailVerificationState.asStateFlow()
+
+    private var verificationCooldownJob: Job? = null
+    private var secretLockTimerJob: Job? = null
+    private var knownIncomingTapIds: Set<String>? = null
+    private var knownChatUpdates: Map<String, Long>? = null
+
+    init {
+        // Real-time incoming tap toast alerts
+        viewModelScope.launch {
+            incomingTapsState.collect { state ->
+                if (state is UiState.Success) {
+                    val currentIds = state.data.map { it.id }.toSet()
+                    val prev = knownIncomingTapIds
+                    if (prev == null) {
+                        knownIncomingTapIds = currentIds
+                    } else {
+                        val added = state.data.filter { it.id !in prev }
+                        knownIncomingTapIds = currentIds
+                        added.firstOrNull()?.let { tap ->
+                            showNotification("New Tap Received", "${tap.fromName} sent you a Tap ♥")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Real-time incoming message toast alerts
+        viewModelScope.launch {
+            chatRoomsState.collect { state ->
+                if (state is UiState.Success) {
+                    val currentMap = state.data.associate { it.id to (it.lastUpdated?.seconds ?: 0L) }
+                    val prev = knownChatUpdates
+                    if (prev == null) {
+                        knownChatUpdates = currentMap
+                    } else {
+                        val updatedRoom = state.data.firstOrNull { room ->
+                            val prevSec = prev[room.id]
+                            val newSec = room.lastUpdated?.seconds ?: 0L
+                            room.lastSenderUid != currentUserId &&
+                                (prevSec == null || newSec > prevSec)
+                        }
+                        knownChatUpdates = currentMap
+                        if (updatedRoom != null) {
+                            val peerUid = updatedRoom.participants.firstOrNull { it != currentUserId }
+                            if (peerUid != null && _activeChatPeerId.value != peerUid) {
+                                val peerName = (allProfilesState.value as? UiState.Success)
+                                    ?.data?.firstOrNull { it.userId == peerUid }?.displayName ?: "Member"
+                                showNotification("Message from $peerName", updatedRoom.lastMessage)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Derived Filtered Nearby Profiles ---
+
+    data class NearbyItem(
+        val profile: DiscoveryProfile,
+        val distanceMeters: Int,
+        val tapped: Boolean
+    )
+
+    val filteredNearbyProfiles: StateFlow<UiState<List<NearbyItem>>> = combine(
+        allProfilesState,
+        userSettingsState,
+        sentTapsState,
+        _searchQuery,
+        _onlineOnly,
+        _ageFilter,
+        _distanceFilter,
+        _myLocation
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val profilesState = values[0] as UiState<List<DiscoveryProfile>>
+        @Suppress("UNCHECKED_CAST")
+        val settingsState = values[1] as UiState<UserAccountSettings?>
+        @Suppress("UNCHECKED_CAST")
+        val tapsState = values[2] as UiState<List<TapRecord>>
+        val query = (values[3] as String).trim().lowercase()
+        val onlyOnline = values[4] as Boolean
+        val ageF = values[5] as AgeFilter
+        val distF = values[6] as DistanceFilter
+        val loc = values[7] as LocationCoords?
+
+        when (profilesState) {
+            is UiState.Loading -> UiState.Loading
+            is UiState.Error -> UiState.Error(profilesState.message)
+            is UiState.Success -> {
+                val hiddenIds = (settingsState as? UiState.Success)?.data?.hiddenUserIds?.toSet() ?: emptySet()
+                val tappedUids = (tapsState as? UiState.Success)?.data?.map { it.toUid }?.toSet() ?: emptySet()
+
+                val filtered = profilesState.data
+                    .filter { it.userId != currentUserId && it.userId !in hiddenIds }
+                    .map { profile ->
+                        val dist = computeDistanceMeters(loc, profile.latitude, profile.longitude)
+                        NearbyItem(
+                            profile = profile,
+                            distanceMeters = dist,
+                            tapped = profile.userId in tappedUids
+                        )
+                    }
+                    .filter { item ->
+                        val p = item.profile
+                        val matchesOnline = !onlyOnline || p.online
+                        val matchesQuery = query.isEmpty() ||
+                            p.displayName.lowercase().contains(query) ||
+                            p.userIdTag.lowercase().contains(query) ||
+                            p.lookingFor.lowercase().contains(query)
+                        val age = p.age.toInt()
+                        val matchesAge = when (ageF) {
+                            AgeFilter.ALL -> true
+                            AgeFilter.RANGE_18_25 -> age in 18..25
+                            AgeFilter.RANGE_26_30 -> age in 26..30
+                            AgeFilter.RANGE_31_PLUS -> age >= 31
+                        }
+                        val maxM = distF.maxMeters
+                        val matchesDist = maxM == null || item.distanceMeters <= maxM
+                        matchesOnline && matchesQuery && matchesAge && matchesDist
+                    }
+                    .sortedWith(compareByDescending<NearbyItem> { it.profile.online }.thenBy { it.distanceMeters })
+
+                UiState.Success(filtered)
+            }
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading
+    )
+
+    // --- UI Actions ---
+
+    fun setSearchQuery(q: String) {
+        _searchQuery.value = q
+    }
+
+    fun toggleOnlineOnly() {
+        _onlineOnly.value = !_onlineOnly.value
+    }
+
+    fun setAgeFilter(filter: AgeFilter) {
+        _ageFilter.value = filter
+    }
+
+    fun setDistanceFilter(filter: DistanceFilter) {
+        _distanceFilter.value = filter
+    }
+
+    fun resetFilters() {
+        _searchQuery.value = ""
+        _onlineOnly.value = false
+        _ageFilter.value = AgeFilter.ALL
+        _distanceFilter.value = DistanceFilter.ALL
+        val currentHidden = (userSettingsState.value as? UiState.Success)?.data?.hiddenUserIds ?: emptyList()
+        if (currentHidden.isNotEmpty()) {
+            viewModelScope.launch {
+                repository.updateSettings(hiddenUserIds = emptyList())
+            }
+        }
+    }
+
+    fun selectProfile(userId: String?) {
+        _selectedProfileId.value = userId
+    }
+
+    fun openChatWith(peerUid: String?) {
+        _activeChatPeerId.value = peerUid
+    }
+
+    fun dismissNotification() {
+        _notification.value = null
+    }
+
+    fun clearError() {
+        _actionError.value = null
+    }
+
+    fun showNotification(title: String, body: String) {
+        val id = System.currentTimeMillis()
+        _notification.value = InAppNotification(id, title, body)
+        viewModelScope.launch {
+            delay(4000L)
+            if (_notification.value?.id == id) {
+                _notification.value = null
+            }
+        }
+    }
+
+    fun updateDeviceLocation(coords: LocationCoords) {
+        _myLocation.value = coords
+        viewModelScope.launch {
+            repository.updatePresenceAndLocation(
+                online = (myProfileState.value as? UiState.Success)?.data?.online ?: true,
+                location = coords
+            )
+        }
+    }
+
+    fun setOnlinePresence(online: Boolean) {
+        viewModelScope.launch {
+            repository.updatePresenceAndLocation(online = online, location = _myLocation.value)
+        }
+    }
+
+    fun saveProfile(
+        displayName: String,
+        age: Int,
+        bio: String,
+        lookingFor: String,
+        playRole: String,
+        online: Boolean,
+        discoverable: Boolean = true,
+        avatarBase64: String? = null,
+        userIdTag: String? = null,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = repository.saveProfile(
+                displayName = displayName,
+                age = age,
+                bio = bio,
+                lookingFor = lookingFor,
+                playRole = playRole,
+                online = online,
+                discoverable = discoverable,
+                avatarBase64 = avatarBase64,
+                location = _myLocation.value,
+                userIdTag = userIdTag
+            )
+            result.onFailure {
+                _actionError.value = it.localizedMessage ?: "Failed to save profile."
+                onComplete(false)
+            }.onSuccess {
+                onComplete(true)
+            }
+        }
+    }
+
+    fun toggleTap(targetUid: String, currentlyTapped: Boolean) {
+        val myName = (myProfileState.value as? UiState.Success)?.data?.displayName ?: "Member"
+        viewModelScope.launch {
+            repository.toggleTap(targetUid, myName, currentlyTapped).onFailure {
+                _actionError.value = it.localizedMessage ?: "Failed to update tap."
+            }
+        }
+    }
+
+    fun hideProfile(targetUid: String) {
+        val existingHidden = (userSettingsState.value as? UiState.Success)?.data?.hiddenUserIds ?: emptyList()
+        if (targetUid in existingHidden) return
+        viewModelScope.launch {
+            repository.updateSettings(hiddenUserIds = existingHidden + targetUid).onFailure {
+                _actionError.value = it.localizedMessage ?: "Failed to hide profile."
+            }
+        }
+        if (_selectedProfileId.value == targetUid) {
+            _selectedProfileId.value = null
+        }
+    }
+
+    fun sendTextMessage(recipientUid: String, text: String) {
+        viewModelScope.launch {
+            repository.sendMessage(recipientUid = recipientUid, msgType = "text", text = text)
+                .onFailure { _actionError.value = it.localizedMessage ?: "Failed to send message." }
+        }
+    }
+
+    fun sendPhotoMessage(recipientUid: String, imageBase64: String) {
+        viewModelScope.launch {
+            repository.sendMessage(
+                recipientUid = recipientUid,
+                msgType = "photo",
+                text = "Photo",
+                imageData = imageBase64
+            ).onFailure { _actionError.value = it.localizedMessage ?: "Failed to send photo." }
+        }
+    }
+
+    fun sendLocationMessage(recipientUid: String, peerDistanceFormatted: String) {
+        val loc = _myLocation.value
+        val detail = if (loc != null) {
+            String.format(java.util.Locale.US, "GPS: %.4f, %.4f (%s)", loc.latitude, loc.longitude, peerDistanceFormatted)
+        } else {
+            "Approximate distance: $peerDistanceFormatted"
+        }
+        viewModelScope.launch {
+            repository.sendMessage(
+                recipientUid = recipientUid,
+                msgType = "location",
+                text = "Location Shared",
+                locationDetail = detail
+            ).onFailure { _actionError.value = it.localizedMessage ?: "Failed to share location." }
+        }
+    }
+
+    fun updateUnitSystem(unit: UnitSystem) {
+        viewModelScope.launch {
+            repository.updateSettings(unitSystem = unit)
+                .onFailure { _actionError.value = it.localizedMessage ?: "Failed to update unit system." }
+        }
+    }
+
+    fun updateThemeMode(theme: ThemeMode) {
+        viewModelScope.launch {
+            repository.updateSettings(themeMode = theme)
+                .onFailure { _actionError.value = it.localizedMessage ?: "Failed to update theme." }
+        }
+    }
+
+    // --- Secret Space PIN & Vault ---
+
+    fun unlockSecretSpace(enteredPin: String): String? {
+        if (!enteredPin.matches(Regex("^[0-9]{4}$"))) {
+            return "Please enter a 4-digit numeric PIN."
+        }
+        val existingPin = (userSettingsState.value as? UiState.Success)?.data?.secretPin
+        if (existingPin.isNullOrBlank()) {
+            viewModelScope.launch {
+                repository.updateSettings(secretPin = enteredPin)
+                    .onFailure { _actionError.value = it.localizedMessage ?: "Failed to save PIN." }
+                    .onSuccess {
+                        showNotification("Secret Vault PIN Set", "Your 4-digit PIN is now active.")
+                    }
+            }
+            _isSecretUnlocked.value = true
+            startSecretAutoLockCountdown()
+            return null
+        }
+        return if (enteredPin == existingPin) {
+            _isSecretUnlocked.value = true
+            startSecretAutoLockCountdown()
+            null
+        } else {
+            "Incorrect PIN. Try again."
+        }
+    }
+
+    fun lockSecretSpace() {
+        secretLockTimerJob?.cancel()
+        secretLockTimerJob = null
+        _isSecretUnlocked.value = false
+        _secretSecondsLeft.value = 60
+    }
+
+    fun uploadSecretPhoto(imageBase64: String) {
+        viewModelScope.launch {
+            repository.addSecretPhoto(imageBase64)
+                .onFailure { _actionError.value = it.localizedMessage ?: "Failed to store private photo." }
+                .onSuccess {
+                    if (_isSecretUnlocked.value) startSecretAutoLockCountdown()
+                }
+        }
+    }
+
+    fun deleteSecretPhoto(photoId: String) {
+        viewModelScope.launch {
+            repository.deleteSecretPhoto(photoId)
+                .onFailure { _actionError.value = it.localizedMessage ?: "Failed to delete photo." }
+        }
+    }
+
+    // --- Firebase Email Verification Actions ---
+
+    fun prepareEmailVerification(defaultEmail: String) {
+        val current = _emailVerificationState.value
+        val settings = (userSettingsState.value as? UiState.Success)?.data
+        val resolvedEmail = settings?.verifiedEmail?.takeIf { it.isNotBlank() }
+            ?: defaultEmail.trim()
+        _emailVerificationState.value = current.copy(
+            targetEmail = resolvedEmail,
+            errorMessage = null,
+            successMessage = null
+        )
+    }
+
+    fun sendOrSyncEmailVerification(onVerified: () -> Unit = {}) {
+        val current = _emailVerificationState.value
+        if (current.cooldownSeconds > 0 || current.isBusy) return
+
+        viewModelScope.launch {
+            _emailVerificationState.value = current.copy(
+                isBusy = true,
+                errorMessage = null,
+                successMessage = null
+            )
+            repository.sendOrSyncEmailVerification()
+                .onSuccess { verifiedNow ->
+                    if (verifiedNow) {
+                        _emailVerificationState.value = _emailVerificationState.value.copy(
+                            isBusy = false,
+                            verificationSent = false,
+                            errorMessage = null,
+                            successMessage = "Email verified via Google / Firebase!"
+                        )
+                        showNotification("Email Verified", "Your QueerUp verified badge is now active.")
+                        onVerified()
+                    } else {
+                        _emailVerificationState.value = _emailVerificationState.value.copy(
+                            isBusy = false,
+                            verificationSent = true,
+                            errorMessage = null,
+                            successMessage = "Verification email sent to ${_emailVerificationState.value.targetEmail}. Open the link, then tap Check Status."
+                        )
+                        startVerificationCooldown(45)
+                    }
+                }
+                .onFailure { err ->
+                    _emailVerificationState.value = _emailVerificationState.value.copy(
+                        isBusy = false,
+                        errorMessage = err.localizedMessage ?: "Failed to verify email.",
+                        successMessage = null
+                    )
+                }
+        }
+    }
+
+    fun checkEmailVerificationStatus(onVerified: () -> Unit = {}) {
+        if (_emailVerificationState.value.isBusy) return
+        viewModelScope.launch {
+            _emailVerificationState.value = _emailVerificationState.value.copy(
+                isBusy = true,
+                errorMessage = null,
+                successMessage = null
+            )
+            repository.checkEmailVerificationStatus()
+                .onSuccess { verified ->
+                    if (verified) {
+                        _emailVerificationState.value = _emailVerificationState.value.copy(
+                            isBusy = false,
+                            errorMessage = null,
+                            successMessage = "Email verified successfully!"
+                        )
+                        showNotification("Email Verified", "Your QueerUp verified badge is now active.")
+                        onVerified()
+                    } else {
+                        _emailVerificationState.value = _emailVerificationState.value.copy(
+                            isBusy = false,
+                            errorMessage = "Not verified yet. Open the verification link in your inbox, then tap Check Status.",
+                            successMessage = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _emailVerificationState.value = _emailVerificationState.value.copy(
+                        isBusy = false,
+                        errorMessage = err.localizedMessage ?: "Could not check verification status.",
+                        successMessage = null
+                    )
+                }
+        }
+    }
+
+    private fun startVerificationCooldown(seconds: Int = 45) {
+        verificationCooldownJob?.cancel()
+        _emailVerificationState.value = _emailVerificationState.value.copy(cooldownSeconds = seconds)
+        verificationCooldownJob = viewModelScope.launch {
+            for (sec in (seconds - 1) downTo 0) {
+                delay(1000L)
+                _emailVerificationState.value = _emailVerificationState.value.copy(cooldownSeconds = sec)
+            }
+        }
+    }
+
+    private fun startSecretAutoLockCountdown() {
+        secretLockTimerJob?.cancel()
+        _secretSecondsLeft.value = 60
+        secretLockTimerJob = viewModelScope.launch {
+            for (sec in 59 downTo 0) {
+                delay(1000L)
+                _secretSecondsLeft.value = sec
+            }
+            lockSecretSpace()
+        }
+    }
+
+    private fun <T> Flow<T>.toUiStateFlow(label: String): StateFlow<UiState<T>> =
+        this.map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Error in $label", rootError)
+                emit(UiState.Error(rootError.localizedMessage ?: "Failed to load data"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading
+            )
+
+    private companion object {
+        const val TAG = "QueerUpVM"
+        const val STOP_TIMEOUT_MILLIS = 5000L
+    }
+}

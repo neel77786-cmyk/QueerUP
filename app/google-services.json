@@ -1,0 +1,158 @@
+{
+  "project_info": {
+    "project_number": "504446608107",
+    "project_id": "gen-lang-client-0369314374",
+    "storage_bucket": "gen-lang-client-0369314374.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:504446608107:android:18bfdac14b9b16f55d14ae",
+        "android_client_info": {
+          "package_name": "com.aistudio.canvasstudio.vmkqz"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "504446608107-qtdkfs67ehbf1dr5c037ruj45k77psss.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.canvasstudio.vmkqz",
+            "certificate_hash": "692509dc09de44403f0c17a419ef61fa0bfeec9c"
+          }
+        },
+        {
+          "client_id": "504446608107-8sltcifq6n3jfvbneacpegggv6821ois.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBpAawWQfoYwmfk8A_6aDu1MF9K2L79x68"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "504446608107-8sltcifq6n3jfvbneacpegggv6821ois.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:504446608107:android:b6e8b9f5e582db1f5d14ae",
+        "android_client_info": {
+          "package_name": "com.aistudio.queerup.xq7mzk"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "504446608107-1qe7c3gf6rqgpdl8teo9roiiq7f6cvr5.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.queerup.xq7mzk",
+            "certificate_hash": "117e750444d66ebb9dac60e287f15cbd572332c6"
+          }
+        },
+        {
+          "client_id": "504446608107-8sltcifq6n3jfvbneacpegggv6821ois.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBpAawWQfoYwmfk8A_6aDu1MF9K2L79x68"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "504446608107-8sltcifq6n3jfvbneacpegggv6821ois.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:504446608107:android:493a41a3765e2f7b5d14ae",
+        "android_client_info": {
+          "package_name": "com.neel.aaila"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "504446608107-l9avsdmihahb4i62cr83q2e7ekufft01.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.neel.aaila",
+            "certificate_hash": "40e900a447976073c35e77ea630ff118813098a9"
+          }
+        },
+        {
+          "client_id": "504446608107-8sltcifq6n3jfvbneacpegggv6821ois.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBpAawWQfoYwmfk8A_6aDu1MF9K2L79x68"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "504446608107-8sltcifq6n3jfvbneacpegggv6821ois.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:504446608107:android:795f6dc77d7bba7f5d14ae",
+        "android_client_info": {
+          "package_name": "com.neel.queerup"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "504446608107-b1p5remqees018r6k2lcihcvhsdp2vl8.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.neel.queerup",
+            "certificate_hash": "40e900a447976073c35e77ea630ff118813098a9"
+          }
+        },
+        {
+          "client_id": "504446608107-8sltcifq6n3jfvbneacpegggv6821ois.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBpAawWQfoYwmfk8A_6aDu1MF9K2L79x68"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "504446608107-8sltcifq6n3jfvbneacpegggv6821ois.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
