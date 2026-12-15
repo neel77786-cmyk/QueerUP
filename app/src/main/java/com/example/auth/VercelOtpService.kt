@@ -10,6 +10,7 @@ import java.net.URL
 object VercelOtpService {
     private const val TAG = "VercelOtpService"
     const val DEFAULT_BASE_URL = "https://queerup-neel777.vercel.app"
+    private val pendingTokens = mutableMapOf<String, String>()
 
     data class SendOtpResult(
         val success: Boolean,
@@ -70,6 +71,10 @@ object VercelOtpService {
                 val success = json.optBoolean("success", true)
                 val msg = json.optString("message", "OTP code sent to $email")
                 val cooldown = json.optInt("cooldownSeconds", 45)
+                val token = json.optString("token", "")
+                if (token.isNotBlank()) {
+                    pendingTokens[email.trim().lowercase()] = token
+                }
                 SendOtpResult(success = success, message = msg, cooldownSeconds = cooldown)
             } else if (responseCode == 401) {
                 val isProtected = responseText.contains("Protected deployment") || responseText.contains("Vercel Authentication")
@@ -113,6 +118,7 @@ object VercelOtpService {
             val jsonParam = JSONObject().apply {
                 put("email", email)
                 put("otp", otp)
+                pendingTokens[email.trim().lowercase()]?.let { put("token", it) }
             }
 
             connection.outputStream.use { os ->

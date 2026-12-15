@@ -1,6 +1,11 @@
+const crypto = require("crypto");
 const nodemailer = require("nodemailer");
 
-globalThis.__otpStore = globalThis.__otpStore || new Map();
+function signOtpToken(email, otp, expiresAt, secret) {
+  const payload = Buffer.from(JSON.stringify({ email, otp, expiresAt })).toString("base64url");
+  const sig = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
 
 module.exports = async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -16,20 +21,19 @@ module.exports = async (req, res) => {
       return res.status(400).json({ success: false, error: "Valid email is required." });
     }
 
-    const otp = String(Math.floor(100000 + Math.random() * 900000));
-    globalThis.__otpStore.set(cleanEmail, {
-      otp,
-      expiresAt: Date.now() + 10 * 60 * 1000
-    });
-
-    const gmailUser = process.env.GMAIL_USER;
-    const gmailAppPassword = process.env.GMAIL_APP_PASSWORD;
+    const gmailUser = (process.env.GMAIL_USER || "").trim();
+    const gmailAppPassword = (process.env.GMAIL_APP_PASSWORD || "").replace(/\s+/g, "");
     if (!gmailUser || !gmailAppPassword) {
       return res.status(500).json({
         success: false,
         error: "GMAIL_USER and GMAIL_APP_PASSWORD environment variables are not set on Vercel."
       });
     }
+
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+    const secret = process.env.OTP_SECRET || gmailAppPassword;
+    const token = signOtpToken(cleanEmail, otp, expiresAt, secret);
 
     const transporter = nodemailer.createTransport({
       service: "gmail",
@@ -47,7 +51,8 @@ module.exports = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: `OTP code sent to ${cleanEmail}`,
-      cooldownSeconds: 45
+      cooldownSeconds: 45,
+      token
     });
   } catch (err) {
     return res.status(500).json({
