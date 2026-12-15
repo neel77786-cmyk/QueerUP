@@ -188,7 +188,14 @@ fun AppContent(
                             "APPLICATION_KEY missing from CreationExtras"
                         }
                         val databaseId = app.getString(R.string.firestore_database_id)
-                        val db = FirebaseFirestore.getInstance(databaseId)
+                        val db = FirebaseFirestore.getInstance(databaseId).apply {
+                            try {
+                                val settings = com.google.firebase.firestore.FirebaseFirestoreSettings.Builder()
+                                    .setLocalCacheSettings(com.google.firebase.firestore.PersistentCacheSettings.newBuilder().build())
+                                    .build()
+                                firestoreSettings = settings
+                            } catch (_: Exception) {}
+                        }
                         QueerUpViewModel(
                             repository = QueerUpRepository(db = db, appContext = app),
                             currentUserId = uid
