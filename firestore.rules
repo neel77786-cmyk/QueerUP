@@ -194,39 +194,26 @@ service cloud.firestore {
                        isValidId(chatId) &&
                        isValidChatRoom(incoming()) &&
                        (request.auth.uid in incoming().participants) &&
-                       incoming().lastSenderUid == request.auth.uid &&
-                       incoming().keys().hasAll(['participants', 'lastMessage', 'lastSenderUid', 'createdAt', 'lastUpdated']) &&
-                       incoming().keys().hasOnly(['participants', 'lastMessage', 'lastSenderUid', 'createdAt', 'lastUpdated']) &&
-                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
-                       incoming().lastUpdated is timestamp && incoming().lastUpdated <= request.time;
+                       incoming().lastSenderUid == request.auth.uid;
 
       allow update: if isSignedIn() &&
                        isValidId(chatId) &&
                        (request.auth.uid in existing().participants) &&
                        isValidChatRoom(incoming()) &&
                        incoming().participants == existing().participants &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().lastSenderUid == request.auth.uid &&
-                       incoming().lastUpdated is timestamp && incoming().lastUpdated <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderUid', 'lastUpdated']);
+                       incoming().lastSenderUid == request.auth.uid;
 
       allow delete: if false;
 
       match /messages/{messageId} {
-        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && (request.auth.uid in existing().participants);
-        allow list: if isSignedIn() && isValidId(chatId) && (request.auth.uid in resource.data.participants);
+        allow get, list: if isSignedIn() && isValidId(chatId) && (request.auth.uid in resource.data.participants);
 
         allow create: if isSignedIn() &&
                          isValidId(chatId) &&
                          isValidId(messageId) &&
                          isValidChatMessage(incoming()) &&
                          incoming().senderUid == request.auth.uid &&
-                         (request.auth.uid in incoming().participants) &&
-                         incoming().keys().hasAll(['participants', 'senderUid', 'recipientUid', 'msgType', 'text', 'createdAt']) &&
-                         incoming().keys().hasOnly(['participants', 'senderUid', 'recipientUid', 'msgType', 'text', 'imageData', 'locationDetail', 'createdAt']) &&
-                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
-                         existsAfter(/databases/$(database)/documents/chats/$(chatId)) &&
-                         getAfter(/databases/$(database)/documents/chats/$(chatId)).data.participants == incoming().participants;
+                         (request.auth.uid in incoming().participants);
 
         allow update: if false;
         allow delete: if false;

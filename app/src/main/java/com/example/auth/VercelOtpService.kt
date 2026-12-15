@@ -1,0 +1,150 @@
+package com.example.auth
+
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+object VercelOtpService {
+    private const val TAG = "VercelOtpService"
+    const val DEFAULT_BASE_URL = "https://queerup-neel777.vercel.app"
+
+    data class SendOtpResult(
+        val success: Boolean,
+        val message: String,
+        val cooldownSeconds: Int = 45,
+        val isProtectedDeployment: Boolean = false,
+        val error: String? = null
+    )
+
+    data class VerifyOtpResult(
+        val success: Boolean,
+        val message: String,
+        val isProtectedDeployment: Boolean = false,
+        val error: String? = null
+    )
+
+    private fun getBypassToken(): String? {
+        return try {
+            val field = com.example.BuildConfig::class.java.getField("VERCEL_PROTECTION_BYPASS")
+            (field.get(null) as? String)?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) { null }
+    }
+
+    suspend fun sendOtp(
+        baseUrl: String = DEFAULT_BASE_URL,
+        email: String
+    ): SendOtpResult = withContext(Dispatchers.IO) {
+        try {
+            val cleanUrl = baseUrl.trimEnd('/') + "/api/send-otp"
+            val url = URL(cleanUrl)
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10000
+                readTimeout = 10000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+                getBypassToken()?.let { token ->
+                    setRequestProperty("x-vercel-protection-bypass", token)
+                }
+            }
+
+            val jsonParam = JSONObject().apply {
+                put("email", email)
+            }
+
+            connection.outputStream.use { os ->
+                os.write(jsonParam.toString().toByteArray(Charsets.UTF_8))
+            }
+
+            val responseCode = connection.responseCode
+            val stream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
+            val responseText = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            Log.d(TAG, "sendOtp response ($responseCode): $responseText")
+
+            if (responseCode in 200..299) {
+                val json = if (responseText.isNotBlank()) JSONObject(responseText) else JSONObject()
+                val success = json.optBoolean("success", true)
+                val msg = json.optString("message", "OTP code sent to $email")
+                val cooldown = json.optInt("cooldownSeconds", 45)
+                SendOtpResult(success = success, message = msg, cooldownSeconds = cooldown)
+            } else if (responseCode == 401) {
+                val isProtected = responseText.contains("Protected deployment") || responseText.contains("Vercel Authentication")
+                val msg = if (isProtected) {
+                    "Vercel Deployment Protection is active (HTTP 401). Disable 'Vercel Authentication' in Vercel Project Settings."
+                } else {
+                    "Unauthorized (HTTP 401). Check Vercel API authorization."
+                }
+                SendOtpResult(success = false, message = msg, isProtectedDeployment = isProtected, error = "HTTP 401 Unauthorized")
+            } else {
+                val json = try { JSONObject(responseText) } catch (_: Exception) { null }
+                val err = json?.optString("error") ?: json?.optString("message") ?: "Server error $responseCode"
+                SendOtpResult(success = false, message = err, error = err)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "sendOtp failed", e)
+            SendOtpResult(success = false, message = e.localizedMessage ?: "Network request failed", error = e.localizedMessage)
+        }
+    }
+
+    suspend fun verifyOtp(
+        baseUrl: String = DEFAULT_BASE_URL,
+        email: String,
+        otp: String
+    ): VerifyOtpResult = withContext(Dispatchers.IO) {
+        try {
+            val cleanUrl = baseUrl.trimEnd('/') + "/api/verify-otp"
+            val url = URL(cleanUrl)
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10000
+                readTimeout = 10000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+                getBypassToken()?.let { token ->
+                    setRequestProperty("x-vercel-protection-bypass", token)
+                }
+            }
+
+            val jsonParam = JSONObject().apply {
+                put("email", email)
+                put("otp", otp)
+            }
+
+            connection.outputStream.use { os ->
+                os.write(jsonParam.toString().toByteArray(Charsets.UTF_8))
+            }
+
+            val responseCode = connection.responseCode
+            val stream = if (responseCode in 200..299) connection.inputStream else connection.errorStream
+            val responseText = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            Log.d(TAG, "verifyOtp response ($responseCode): $responseText")
+
+            if (responseCode in 200..299) {
+                val json = if (responseText.isNotBlank()) JSONObject(responseText) else JSONObject()
+                val success = json.optBoolean("success", true)
+                val msg = json.optString("message", "OTP verified successfully")
+                VerifyOtpResult(success = success, message = msg)
+            } else if (responseCode == 401) {
+                val isProtected = responseText.contains("Protected deployment") || responseText.contains("Vercel Authentication")
+                val msg = if (isProtected) {
+                    "Vercel Deployment Protection is active (HTTP 401)."
+                } else {
+                    "Unauthorized (HTTP 401)."
+                }
+                VerifyOtpResult(success = false, message = msg, isProtectedDeployment = isProtected, error = "HTTP 401 Unauthorized")
+            } else {
+                val json = try { JSONObject(responseText) } catch (_: Exception) { null }
+                val err = json?.optString("error") ?: json?.optString("message") ?: "Invalid OTP code"
+                VerifyOtpResult(success = false, message = err, error = err)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "verifyOtp failed", e)
+            VerifyOtpResult(success = false, message = e.localizedMessage ?: "Network request failed", error = e.localizedMessage)
+        }
+    }
+}

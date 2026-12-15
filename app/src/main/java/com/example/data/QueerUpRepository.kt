@@ -598,28 +598,18 @@ class QueerUpRepository(
             }.take(500)
 
             val existingChat = chatRef.get().await()
+            val existingCreatedAt = existingChat.getTimestamp("createdAt")
             val batch = db.batch()
-            if (!existingChat.exists()) {
-                batch.set(
-                    chatRef,
-                    mapOf(
-                        "participants" to participants,
-                        "lastMessage" to previewText,
-                        "lastSenderUid" to uid,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "lastUpdated" to FieldValue.serverTimestamp()
-                    )
+            batch.set(
+                chatRef,
+                mapOf(
+                    "participants" to participants,
+                    "lastMessage" to previewText,
+                    "lastSenderUid" to uid,
+                    "createdAt" to (existingCreatedAt ?: FieldValue.serverTimestamp()),
+                    "lastUpdated" to FieldValue.serverTimestamp()
                 )
-            } else {
-                batch.update(
-                    chatRef,
-                    mapOf(
-                        "lastMessage" to previewText,
-                        "lastSenderUid" to uid,
-                        "lastUpdated" to FieldValue.serverTimestamp()
-                    )
-                )
-            }
+            )
 
             val msgPayload = buildMap<String, Any> {
                 put("participants", participants)
