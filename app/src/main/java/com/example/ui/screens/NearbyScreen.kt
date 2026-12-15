@@ -92,7 +92,7 @@ fun NearbyScreen(
     onResetFilters: () -> Unit,
     onRequestLocation: () -> Unit,
     onProfileClick: (QueerUpViewModel.NearbyItem) -> Unit,
-    columns: Int = 2,
+    columns: Int = 3,
     modifier: Modifier = Modifier
 ) {
     var showAgeMenu by remember { mutableStateOf(false) }
@@ -100,9 +100,9 @@ fun NearbyScreen(
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier.fillMaxSize()
     ) {
         if (!hasLocationPermission) {
@@ -314,13 +314,13 @@ private fun NearbyProfileCard(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(0.80f)
+            .aspectRatio(0.92f)
             .testTag("profile_card_${profile.userId}")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(10.dp),
+                .padding(6.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Box(

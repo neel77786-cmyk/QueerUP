@@ -98,7 +98,7 @@ fun ProfileAvatar(
     initials: String,
     gradientIndex: Int,
     avatarBase64: String?,
-    online: Boolean?,
+    online: Boolean? = null,
     size: Dp = 56.dp,
     cornerRadius: Dp = 16.dp,
     showOnlineDot: Boolean = true,

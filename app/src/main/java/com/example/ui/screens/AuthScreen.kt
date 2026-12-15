@@ -113,7 +113,7 @@ fun AuthScreen(
     onAuthSuccess: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var currentStep by remember { mutableStateOf(AuthStep.WELCOME) }
+    var currentStep by remember { mutableStateOf(AuthStep.SIGN_IN) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
@@ -183,7 +183,6 @@ fun AuthScreen(
                 }
 
                 AuthStep.SIGN_IN -> {
-                    BackHandler { currentStep = AuthStep.WELCOME }
                     SignInScreen(
                         email = email,
                         onEmailChange = { email = it },
@@ -235,14 +234,14 @@ fun AuthScreen(
                             resetState()
                             currentStep = AuthStep.CREATE_ACCOUNT
                         },
-                        onBack = { currentStep = AuthStep.WELCOME },
+                        onBack = { currentStep = AuthStep.SIGN_IN },
                         onAuthSuccess = onAuthSuccess,
                         onAuthError = { errorMessage = it }
                     )
                 }
 
                 AuthStep.CREATE_ACCOUNT -> {
-                    BackHandler { currentStep = AuthStep.WELCOME }
+                    BackHandler { currentStep = AuthStep.SIGN_IN }
                     CreateAccountScreen(
                         email = email,
                         onEmailChange = { email = it },
@@ -280,23 +279,6 @@ fun AuthScreen(
                                     cooldownSeconds = res.cooldownSeconds
                                     successMessage = "OTP sent to $cleanEmail! Please enter 6-digit code."
                                     currentStep = AuthStep.VERIFY_OTP
-                                } else if (res.isProtectedDeployment) {
-                                    // Vercel deployment is protected (401). Fallback to direct Firebase Auth Creation & Email Verification
-                                    try {
-                                        auth.createUserWithEmailAndPassword(cleanEmail, password).await()
-                                        try { auth.currentUser?.sendEmailVerification() } catch (_: Exception) {}
-                                        isLoading = false
-                                        onAuthSuccess()
-                                    } catch (e: Exception) {
-                                        try {
-                                            auth.signInWithEmailAndPassword(cleanEmail, password).await()
-                                            isLoading = false
-                                            onAuthSuccess()
-                                        } catch (e2: Exception) {
-                                            isLoading = false
-                                            errorMessage = "Vercel OTP backend is 401 Protected. Firebase Auth error: ${e.localizedMessage}"
-                                        }
-                                    }
                                 } else {
                                     isLoading = false
                                     errorMessage = res.message
@@ -307,7 +289,7 @@ fun AuthScreen(
                             resetState()
                             currentStep = AuthStep.SIGN_IN
                         },
-                        onBack = { currentStep = AuthStep.WELCOME },
+                        onBack = { currentStep = AuthStep.SIGN_IN },
                         onAuthSuccess = onAuthSuccess,
                         onAuthError = { errorMessage = it }
                     )
@@ -608,12 +590,7 @@ private fun SignInScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Sign In") },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                }
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
             )
         },
         containerColor = Color.Transparent
@@ -711,16 +688,7 @@ private fun SignInScreen(
                         )
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(onClick = onSendOtpClicked, enabled = !isLoading) {
-                            Text("Send Email OTP Code", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
-                        }
-                    }
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     if (!errorMessage.isNullOrBlank()) {
                         Surface(
@@ -776,13 +744,6 @@ private fun SignInScreen(
                             Text("Sign In", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    GoogleSignInButton(
-                        onAuthSuccess = onAuthSuccess,
-                        onAuthError = onAuthError
-                    )
 
                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -999,13 +960,6 @@ private fun CreateAccountScreen(
                             }
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    GoogleSignInButton(
-                        onAuthSuccess = onAuthSuccess,
-                        onAuthError = onAuthError
-                    )
 
                     Spacer(modifier = Modifier.height(14.dp))
 

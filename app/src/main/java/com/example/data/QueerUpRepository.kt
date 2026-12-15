@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.R
+import com.example.util.ChatCrypto
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -219,13 +220,21 @@ class QueerUpRepository(
         val path = "chats/$chatId/messages"
         emitAll(
             db.collection("chats").document(chatId).collection("messages")
+                .whereArrayContains("participants", uid)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { doc ->
                         doc.toObject(
                             ChatMessage::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )?.copy(id = doc.id)
+                        )?.let { msg ->
+                            msg.copy(
+                                id = doc.id,
+                                text = ChatCrypto.decrypt(chatId, msg.text),
+                                imageData = msg.imageData?.let { ChatCrypto.decrypt(chatId, it) },
+                                locationDetail = msg.locationDetail?.let { ChatCrypto.decrypt(chatId, it) }
+                            )
+                        }
                     }.sortedBy {
                         val ts = it.createdAt
                         (ts?.seconds ?: 0L) * 1_000_000_000L + (ts?.nanoseconds ?: 0)
@@ -593,10 +602,10 @@ class QueerUpRepository(
 
             val participants = listOf(uid, recipientUid).sorted()
             val previewText = when (msgType) {
-                "photo" -> "📷 Photo"
-                "location" -> "📍 Location Shared"
-                else -> cleanText
-            }.take(500)
+                "photo" -> "🔒 Photo"
+                "location" -> "🔒 Location"
+                else -> "🔒 Encrypted message"
+            }
 
             val existingCreatedAt = try {
                 val snap = chatRef.get().await()
@@ -616,14 +625,18 @@ class QueerUpRepository(
                 )
             )
 
+            val encryptedText = ChatCrypto.encrypt(chatId, cleanText)
+            val encryptedImageData = imageData?.let { ChatCrypto.encrypt(chatId, it) }
+            val encryptedLocationDetail = locationDetail?.let { ChatCrypto.encrypt(chatId, it) }
+
             val msgPayload = buildMap<String, Any> {
                 put("participants", participants)
                 put("senderUid", uid)
                 put("recipientUid", recipientUid)
                 put("msgType", msgType)
-                put("text", cleanText)
-                if (imageData != null) put("imageData", imageData)
-                if (locationDetail != null) put("locationDetail", locationDetail)
+                put("text", encryptedText)
+                if (encryptedImageData != null) put("imageData", encryptedImageData)
+                if (encryptedLocationDetail != null) put("locationDetail", encryptedLocationDetail)
                 put("createdAt", FieldValue.serverTimestamp())
             }
 

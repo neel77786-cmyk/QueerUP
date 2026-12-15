@@ -411,6 +411,24 @@ class QueerUpViewModel(
         }
     }
 
+    fun updateProfileAvatar(avatarBase64: String) {
+        val current = myProfileState.value.let { (it as? UiState.Success)?.data } ?: return
+        viewModelScope.launch {
+            repository.saveProfile(
+                displayName = current.displayName,
+                age = current.age.toInt(),
+                bio = current.bio,
+                lookingFor = current.lookingFor,
+                playRole = current.playRole,
+                online = current.online,
+                discoverable = current.discoverable,
+                avatarBase64 = avatarBase64,
+                location = myLocation.value,
+                userIdTag = current.userIdTag
+            ).onFailure { _actionError.value = it.localizedMessage ?: "Failed to update profile photo." }
+        }
+    }
+
     fun sendTextMessage(recipientUid: String, text: String) {
         viewModelScope.launch {
             repository.sendMessage(recipientUid = recipientUid, msgType = "text", text = text)

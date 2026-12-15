@@ -295,6 +295,35 @@ private fun AuthenticatedQueerUpApp(
         }
     }
 
+    val startupPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val locGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (locGranted) {
+            hasLocationPermission = true
+            fetchDeviceLocation()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val perms = buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            add(Manifest.permission.CAMERA)
+            add(Manifest.permission.RECORD_AUDIO)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            startupPermissionsLauncher.launch(missing.toTypedArray())
+        }
+    }
+
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -679,11 +708,14 @@ private fun AuthenticatedQueerUpApp(
                                 composable(ROUTE_SETTINGS) {
                                     SettingsScreen(
                                         userIdTag = myProfile.userIdTag,
+                                        currentAvatarBase64 = myProfile.avatarBase64,
+                                        currentInitials = myProfile.initials,
                                         unitSystem = unitSystem,
                                         themeMode = themeMode,
                                         discoverable = myProfile.discoverable,
                                         isEmailVerified = settings?.emailVerified == true || myProfile.emailVerified,
                                         verifiedEmail = settings?.verifiedEmail,
+                                        onUpdateAvatar = viewModel::updateProfileAvatar,
                                         onOpenEmailOtp = {
                                             viewModel.prepareEmailVerification(defaultEmail)
                                             navController.navigate(ROUTE_EMAIL_OTP)

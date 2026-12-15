@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -7,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +34,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -63,6 +68,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.ChatMessage
 import com.example.data.DiscoveryProfile
 import com.example.data.LocationCoords
@@ -97,6 +105,8 @@ fun ChatScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var messageInput by remember { mutableStateOf("") }
+    var previewImageBase64 by remember { mutableStateOf<String?>(null) }
+    var showLocationDurationDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val distanceLabel = peerProfile?.let {
@@ -222,7 +232,7 @@ fun ChatScreen(
                     }
 
                     IconButton(
-                        onClick = { onSendLocation(distanceLabel) },
+                        onClick = { showLocationDurationDialog = true },
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("chat_share_location_button")
@@ -314,8 +324,8 @@ fun ChatScreen(
                     } else {
                         LazyColumn(
                             state = listState,
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(
@@ -324,11 +334,108 @@ fun ChatScreen(
                             ) { msg ->
                                 ChatMessageBubble(
                                     message = msg,
-                                    isMine = msg.senderUid.trim().equals(currentUserId.trim(), ignoreCase = true)
+                                    isMine = msg.senderUid.trim().equals(currentUserId.trim(), ignoreCase = true),
+                                    onImageClick = { imgData -> previewImageBase64 = imgData }
                                 )
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showLocationDurationDialog) {
+        AlertDialog(
+            onDismissRequest = { showLocationDurationDialog = false },
+            title = { Text("Share Live Location") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Choose how long to share your approximate location ($distanceLabel):",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    listOf(
+                        "10 Minutes" to "Live for 10 min",
+                        "1 Hour" to "Live for 1 hour",
+                        "Until I turn it off" to "Live until stopped"
+                    ).forEach { (label, detail) ->
+                        Surface(
+                            onClick = {
+                                showLocationDurationDialog = false
+                                val coordsSuffix = myLocation?.let { "|${it.latitude},${it.longitude}" } ?: ""
+                                onSendLocation("$distanceLabel • $detail$coordsSuffix")
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationOn,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showLocationDurationDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (previewImageBase64 != null) {
+        Dialog(
+            onDismissRequest = { previewImageBase64 = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.95f))
+                    .clickable { previewImageBase64 = null }
+            ) {
+                val fullBitmap = remember(previewImageBase64) {
+                    ImageUtils.decodeBase64ToImageBitmap(previewImageBase64)
+                }
+                if (fullBitmap != null) {
+                    Image(
+                        bitmap = fullBitmap,
+                        contentDescription = "Full screen photo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { previewImageBase64 = null },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close preview",
+                        tint = Color.White
+                    )
                 }
             }
         }
@@ -338,7 +445,8 @@ fun ChatScreen(
 @Composable
 private fun ChatMessageBubble(
     message: ChatMessage,
-    isMine: Boolean
+    isMine: Boolean,
+    onImageClick: (String) -> Unit
 ) {
     val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     val timeLabel = message.createdAt?.toDate()?.let { timeFormatter.format(it) } ?: ""
@@ -365,7 +473,7 @@ private fun ChatMessageBubble(
             border = if (isMine) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.widthIn(max = 290.dp)
         ) {
-            Column(modifier = Modifier.padding(10.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                 when (message.msgType) {
                     "photo" -> {
                         val bitmap = remember(message.imageData) {
@@ -380,6 +488,7 @@ private fun ChatMessageBubble(
                                     .fillMaxWidth()
                                     .heightIn(max = 220.dp)
                                     .clip(RoundedCornerShape(12.dp))
+                                    .clickable { message.imageData?.let(onImageClick) }
                             )
                         } else {
                             Text(
@@ -390,29 +499,72 @@ private fun ChatMessageBubble(
                         }
                     }
                     "location" -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        val rawDetail = message.locationDetail.orEmpty()
+                        val displayDetail = rawDetail.substringBefore("|")
+                        val coords = rawDetail.substringAfter("|", "").takeIf { it.contains(",") }
+                        val context = LocalContext.current
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isMine) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (coords != null) {
+                                        Modifier.clickable {
+                                            val geoIntent = Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse("geo:$coords?q=$coords")
+                                            )
+                                            try {
+                                                context.startActivity(geoIntent)
+                                            } catch (_: Exception) {
+                                                val webIntent = Intent(
+                                                    Intent.ACTION_VIEW,
+                                                    Uri.parse("https://maps.google.com/?q=$coords")
+                                                )
+                                                try { context.startActivity(webIntent) } catch (_: Exception) {}
+                                            }
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.LocationOn,
-                                contentDescription = null,
-                                tint = textColor,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Location Shared",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = textColor
-                            )
-                        }
-                        if (!message.locationDetail.isNullOrBlank()) {
-                            Text(
-                                text = message.locationDetail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = textColor.copy(alpha = 0.9f),
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationOn,
+                                    contentDescription = null,
+                                    tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Live Location",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = textColor
+                                    )
+                                    if (displayDetail.isNotBlank()) {
+                                        Text(
+                                            text = displayDetail,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = textColor.copy(alpha = 0.85f)
+                                        )
+                                    }
+                                    if (coords != null) {
+                                        Text(
+                                            text = "Tap to open in Maps",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = textColor.copy(alpha = 0.7f),
+                                            modifier = Modifier.padding(top = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     else -> {
@@ -426,11 +578,14 @@ private fun ChatMessageBubble(
                 if (timeLabel.isNotEmpty()) {
                     Text(
                         text = timeLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = textColor.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp
+                        ),
+                        color = textColor.copy(alpha = 0.55f),
                         modifier = Modifier
                             .align(Alignment.End)
-                            .padding(top = 4.dp)
+                            .padding(top = 2.dp)
                     )
                 }
             }

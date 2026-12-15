@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -46,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -55,17 +59,24 @@ import com.example.data.ThemeMode
 import com.example.data.UnitSystem
 import com.example.ui.components.BeetrootCard
 import com.example.ui.components.PolicyTab
+import com.example.ui.components.ProfileAvatar
 import com.example.ui.components.TermsAndPolicyDialog
+import com.example.util.ImageUtils
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     userIdTag: String,
+    currentAvatarBase64: String?,
+    currentInitials: String,
     unitSystem: UnitSystem,
     themeMode: ThemeMode,
     discoverable: Boolean,
     isEmailVerified: Boolean,
     verifiedEmail: String?,
+    onUpdateAvatar: (String) -> Unit,
     onOpenEmailOtp: () -> Unit,
     onUnitChange: (UnitSystem) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
@@ -77,8 +88,23 @@ fun SettingsScreen(
     BackHandler(onBack = onBack)
 
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var copied by remember { mutableStateOf(false) }
     var activePolicyTab by remember { mutableStateOf<PolicyTab?>(null) }
+
+    val avatarPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val encoded = ImageUtils.encodeUriToBase64Jpeg(context, uri, maxDimension = 512, quality = 75)
+                if (encoded != null) {
+                    onUpdateAvatar(encoded)
+                }
+            }
+        }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -120,6 +146,47 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Profile Photo
+            BeetrootCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    ProfileAvatar(
+                        initials = currentInitials,
+                        gradientIndex = 0,
+                        avatarBase64 = currentAvatarBase64,
+                        online = null,
+                        size = 56.dp,
+                        cornerRadius = 16.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Profile Photo",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Upload or change your display picture",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            avatarPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                    ) {
+                        Text(if (currentAvatarBase64.isNullOrBlank()) "Upload" else "Change")
+                    }
+                }
+            }
+
             // Unit System
             BeetrootCard {
                 Column(
