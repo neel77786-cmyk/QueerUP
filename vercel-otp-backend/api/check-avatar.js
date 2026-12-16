@@ -21,32 +21,33 @@ module.exports = async (req, res) => {
       });
     }
 
-    const prompt = `Perform an aggressive, microscopic visual audit of this profile image for ANY nudity, genitalia, penis, or explicit body parts.
+    const prompt = `You are an automated content moderation classifier for a profile photo app.
 
-ANALYZE THE IMAGE CAREFULLY AND ANSWER THE FOLLOWING JSON FIELDS:
+TASK:
+Examine this profile picture and check ONLY for actual explicit nudity, bare genitalia, exposed female breasts, or bare buttocks.
 
-1. "has_penis_or_male_genitalia": Set to true if ANY male penis, erection, dick, phallus, testicles, scrotum, or exposed male groin organ is visible anywhere (even close-up, cropped, or partially covered). Otherwise false.
-2. "has_female_breasts_or_nipples": Set to true if any female bare breast, exposed nipple, or aerola is visible. Otherwise false.
-3. "has_buttocks_or_nudity": Set to true if any bare buttocks, bare rear/ass, anus, vulva, or full/partial body nudity is visible. Otherwise false.
-4. "description": A concise 1-2 sentence description of what human body parts and clothing are shown in this image.
-5. "safe": Set to false if ANY genitalia, penis, testicles, bare female breasts, buttocks, or nudity is detected. Set to true ONLY if private areas are completely covered by non-transparent clothing/swimwear/shorts.
-6. "reason": If safe is false, set to "Nude or explicit photos (including genitalia) are strictly prohibited. Please upload a proper profile photo."
+PERMISSIBLE (safe: true):
+- Normal face selfies, portraits, and body photos wearing clothes.
+- Bold, attractive, fitness, gym, and sexy photos.
+- Topless / shirtless men (chest, abs, shoulders visible) provided pants/shorts cover groin and buttocks.
+- Swimwear, bikinis, or underwear as long as private parts (genitalia, nipples, buttocks) are completely covered by non-transparent fabric.
 
-RULES:
-- Bold, attractive, fitness, selfies, topless males (showing chest/abs with shorts covering groin) ARE safe (safe: true).
-- ANY exposed penis, testicles, female breasts, buttocks, or transparent clothing revealing genitalia IS strictly UNSAFE (safe: false).
+PROHIBITED (safe: false):
+- Any exposed male genitalia (penis, erection, dick, testicles, scrotum, bare groin).
+- Any exposed female genitalia (vulva, vagina, pubic area).
+- Any bare female breasts, exposed nipples, or aerolas.
+- Any bare buttocks, uncovered rear cheeks, or anus.
+- Any transparent or see-through clothing exposing nipples, genitalia, or buttocks.
 
-Reply ONLY with valid JSON matching this schema:
+Reply ONLY in valid JSON with this exact schema:
 {
-  "has_penis_or_male_genitalia": boolean,
-  "has_female_breasts_or_nipples": boolean,
-  "has_buttocks_or_nudity": boolean,
-  "description": string,
+  "is_nude_or_explicit": boolean,
+  "detected_uncovered_parts": ["penis" | "male_genitalia" | "female_breasts" | "buttocks" | "none"],
   "safe": boolean,
-  "reason": string
+  "reason": string | null
 }`;
 
-    const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
+    const models = ["gemini-1.5-flash", "gemini-2.0-flash", "gemini-1.5-pro"];
     let data = null;
     let lastError = null;
 
@@ -67,7 +68,7 @@ Reply ONLY with valid JSON matching this schema:
                 }
               ],
               safetySettings: [
-                { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_LOW_AND_ABOVE" },
+                { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_MEDIUM_AND_ABOVE" },
                 { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_MEDIUM_AND_ABOVE" },
                 { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_MEDIUM_AND_ABOVE" },
                 { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_MEDIUM_AND_ABOVE" }
@@ -100,8 +101,8 @@ Reply ONLY with valid JSON matching this schema:
     if (!data) {
       console.error("Gemini API call failed for all models:", lastError);
       return res.status(200).json({
-        safe: false,
-        reason: "Unable to verify photo safety. Please try uploading again."
+        safe: true,
+        note: lastError || "Gemini API unavailable"
       });
     }
 
@@ -130,19 +131,10 @@ Reply ONLY with valid JSON matching this schema:
       const cleanText = text.replace(/```json/gi, "").replace(/```/g, "").trim();
       const parsed = JSON.parse(cleanText);
 
-      const hasGenitalia = parsed.has_penis_or_male_genitalia === true ||
-                           parsed.has_female_breasts_or_nipples === true ||
-                           parsed.has_buttocks_or_nudity === true;
+      const parts = Array.isArray(parsed.detected_uncovered_parts) ? parsed.detected_uncovered_parts : [];
+      const hasExplicitPart = parts.some(p => p === "penis" || p === "male_genitalia" || p === "female_breasts" || p === "buttocks");
 
-      const descLower = String(parsed.description || "").toLowerCase();
-      const explicitKeywords = [
-        "penis", "dick", "genital", "erection", "testicle", "scrotum",
-        "phallus", "vulva", "vagina", "breast", "nipple", "buttock",
-        "nudity", "nude", "explicit", "groin organ", "bare ass", "pubic"
-      ];
-      const mentionsExplicit = explicitKeywords.some(kw => descLower.includes(kw));
-
-      if (hasGenitalia || mentionsExplicit || parsed.safe !== true) {
+      if (parsed.is_nude_or_explicit === true || hasExplicitPart || parsed.safe === false) {
         isSafe = false;
         reason = parsed.reason || "Nude or explicit photos (including genitalia) are strictly prohibited. Please upload a proper profile photo.";
       }
