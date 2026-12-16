@@ -18,7 +18,8 @@ module.exports = async (req, res) => {
     }
 
     const prompt =
-      "Check if this profile picture contains nudity, exposed genitals, explicit sexual content, or sexually explicit body parts. " +
+      "Check this profile picture. Allow shirtless, swimwear, gym, fitness, bold, or sexy photos (return safe: true). " +
+      "ONLY block if there is actual nudity, exposed genitals, exposed breasts/buttocks, or explicit sexual acts. " +
       "Reply ONLY with JSON: {\"safe\": true} or {\"safe\": false, \"reason\": \"Nude or explicit photos are not allowed. Please upload another photo.\"}";
 
     const response = await fetch(
