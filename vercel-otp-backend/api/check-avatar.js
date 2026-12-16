@@ -49,20 +49,37 @@ Reply ONLY in valid JSON with this exact schema:
   "reason": string | null
 }`;
 
-    const models = ["gemini-1.5-flash", "gemini-2.0-flash", "gemini-1.5-pro"];
+    const isExpressKey = apiKey.startsWith("AQ.");
+    const endpoints = isExpressKey
+      ? [
+          {
+            label: "vertex-gemini-2.5-flash",
+            url: `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`
+          },
+          {
+            label: "vertex-gemini-2.0-flash",
+            url: `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`
+          }
+        ]
+      : ["gemini-2.5-flash", "gemini-2.0-flash"].map(model => ({
+          label: model,
+          url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`
+        }));
+
     let data = null;
     let lastError = null;
 
-    for (const model of models) {
+    for (const ep of endpoints) {
       try {
         const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          ep.url,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               contents: [
                 {
+                  role: "user",
                   parts: [
                     { inline_data: { mime_type: "image/jpeg", data: cleanB64 } },
                     { text: prompt }
@@ -89,11 +106,11 @@ Reply ONLY in valid JSON with this exact schema:
             data = resJson;
             break;
           } else {
-            lastError = resJson?.error?.message || `API error for model ${model}`;
+            lastError = resJson?.error?.message || `API error for ${ep.label}`;
           }
         } else {
           const errText = await response.text();
-          lastError = `HTTP ${response.status} (${model}): ${errText}`;
+          lastError = `HTTP ${response.status} (${ep.label}): ${errText}`;
         }
       } catch (err) {
         lastError = err.message;
