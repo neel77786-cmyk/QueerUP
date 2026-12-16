@@ -54,6 +54,9 @@ enum class DistanceFilter(val label: String, val maxMeters: Int?) {
 object QueerUpConstants {
     val LOOKING_FOR_OPTIONS = listOf("Dates", "Friends & Chat", "Networking", "Right Now")
     val PLAY_ROLE_OPTIONS = listOf("", "Top", "Bottom", "Versatile", "Vers Top", "Vers Bottom")
+    val BODY_TYPE_OPTIONS = listOf("", "Slim", "Average", "Athletic", "Muscular", "Bear", "Stocky", "Chubby")
+    val GENDER_OPTIONS = listOf("", "Man", "Woman", "Transgender", "Non-Binary", "Lesbian", "Gay", "Bisexual", "Queer")
+    val RELATIONSHIP_OPTIONS = listOf("", "Single", "Married", "Divorced", "In a Relationship", "Open Relationship")
 }
 
 @Keep
@@ -67,11 +70,16 @@ data class DiscoveryProfile(
     val bio: String = "",
     val lookingFor: String = "Dates",
     val playRole: String = "",
+    val height: String = "",
+    val bodyType: String = "",
+    val gender: String = "",
+    val relationshipStatus: String = "",
     val initials: String = "QU",
     val gradientIndex: Long = 0L,
     val avatarBase64: String? = null,
     val online: Boolean = true,
     val discoverable: Boolean = true,
+    val showDistance: Boolean = true,
     val emailVerified: Boolean = false,
     val latitude: Double? = null,
     val longitude: Double? = null,
@@ -88,6 +96,7 @@ data class UserAccountSettings(
     val themeMode: String = "dark",
     val secretPin: String? = null,
     val hiddenUserIds: List<String> = emptyList(),
+    val quickGalleryImages: List<String> = emptyList(),
     val verifiedEmail: String? = null,
     val emailVerified: Boolean = false,
     val otpEmail: String? = null,
@@ -106,7 +115,8 @@ data class SecretPhoto(
     @DocumentId val id: String = "",
     val userId: String = "",
     val imageData: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @get:com.google.firebase.firestore.Exclude val isPending: Boolean = false
 )
 
 @Keep
@@ -116,7 +126,8 @@ data class TapRecord(
     val fromUid: String = "",
     val fromName: String = "",
     val toUid: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @get:com.google.firebase.firestore.Exclude val isPending: Boolean = false
 )
 
 @Keep
@@ -141,7 +152,8 @@ data class ChatMessage(
     val text: String = "",
     val imageData: String? = null,
     val locationDetail: String? = null,
-    @ServerTimestamp val createdAt: Timestamp? = null
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @get:com.google.firebase.firestore.Exclude val isPending: Boolean = false
 )
 
 data class LocationCoords(

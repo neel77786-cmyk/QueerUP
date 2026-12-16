@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,10 +14,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -24,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddAPhoto
@@ -31,7 +37,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -54,13 +63,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.DiscoveryProfile
 import com.example.data.LocationCoords
 import com.example.data.QueerUpConstants
@@ -86,42 +98,132 @@ fun ProfileDetailDialog(
     onQuickSendMessage: (String) -> Unit
 ) {
     val distanceMeters = computeDistanceMeters(myLocation, profile.latitude, profile.longitude)
-    val distanceLabel = formatDistance(distanceMeters, unitSystem)
+    val distanceLabel = if (profile.showDistance) {
+        formatDistance(distanceMeters, unitSystem)
+    } else {
+        "Distance hidden"
+    }
     var quickMessage by remember { mutableStateOf("") }
     var sentToast by remember { mutableStateOf(false) }
 
-    Dialog(onDismissRequest = onDismiss) {
-        BeetrootCard(
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .testTag("profile_detail_dialog")
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .imePadding()
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
                 ) {
-                    ProfileAvatar(
-                        initials = profile.initials,
-                        gradientIndex = profile.gradientIndex.toInt(),
-                        avatarBase64 = profile.avatarBase64,
-                        online = profile.online,
-                        size = 64.dp
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    // Top Hero Photo
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(300.dp)
+                            .background(com.example.ui.theme.avatarGradientBrush(profile.gradientIndex.toInt())),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val heroBitmap = remember(profile.avatarBase64) {
+                            ImageUtils.decodeBase64ToImageBitmap(profile.avatarBase64)
+                        }
+                        if (heroBitmap != null) {
+                            Image(
+                                bitmap = heroBitmap,
+                                contentDescription = "${profile.displayName} photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = profile.initials.ifBlank { "QU" },
+                                style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
+                        }
+
+                        // Top overlay controls
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                                    .testTag("close_profile_dialog_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color.White
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                IconButton(
+                                    onClick = onHideProfile,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.45f))
+                                        .testTag("modal_hide_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.VisibilityOff,
+                                        contentDescription = "Hide profile",
+                                        tint = Color.White
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onToggleTap,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.45f))
+                                        .testTag("modal_tap_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (tapped) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                        contentDescription = "Tap",
+                                        tint = if (tapped) MaterialTheme.colorScheme.primary else Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Profile Details Body
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 text = "${profile.displayName}, ${profile.age}",
-                                style = MaterialTheme.typography.titleLarge,
+                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             if (profile.emailVerified) {
@@ -129,190 +231,219 @@ fun ProfileDetailDialog(
                                     imageVector = Icons.Default.Verified,
                                     contentDescription = "Email verified",
                                     tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(if (profile.online) StatusOnlineGreen else StatusOfflineMuted)
-                            )
                         }
-                        Text(
-                            text = "$distanceLabel • ${if (profile.online) "Online now" else "Recently active"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = profile.userIdTag,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("close_profile_dialog_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close profile"
-                        )
-                    }
-                }
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(99.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            text = "Looking for: ${profile.lookingFor}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                    if (profile.playRole.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(99.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                        ) {
-                            Text(
-                                text = profile.playRole,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = profile.bio.ifBlank { "Hi there! I am using QueerUp." },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-
-                // Action row: Tap, Open Chat, Hide
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = onToggleTap,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (tapped) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = if (tapped) Color.White else MaterialTheme.colorScheme.onSecondaryContainer
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("modal_tap_button")
-                    ) {
-                        Icon(
-                            imageVector = if (tapped) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (tapped) "Tapped" else "Tap")
-                    }
-
-                    Button(
-                        onClick = onOpenChat,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("modal_open_chat_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Chat,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Chat")
-                    }
-
-                    OutlinedButton(
-                        onClick = onHideProfile,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("modal_hide_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.VisibilityOff,
-                            contentDescription = "Hide profile",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                // Quick Direct Message Bar
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Text(
-                            text = if (sentToast) "Message sent! Tap Chat to view thread." else "Quick Direct Message",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (sentToast) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedTextField(
-                                value = quickMessage,
-                                onValueChange = { if (it.length <= 500) quickMessage = it },
-                                placeholder = { Text("Say hi...") },
-                                singleLine = true,
+                            Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("modal_quick_chat_input")
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (profile.online) StatusOnlineGreen else StatusOfflineMuted)
                             )
-                            IconButton(
-                                onClick = {
-                                    val txt = quickMessage.trim()
-                                    if (txt.isNotEmpty()) {
-                                        quickMessage = ""
-                                        sentToast = true
-                                        onQuickSendMessage(txt)
-                                    }
-                                },
-                                enabled = quickMessage.isNotBlank(),
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("modal_quick_chat_send")
+                            Text(
+                                text = if (profile.online) "Online now" else "Offline",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = distanceLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (profile.playRole.isNotBlank() || profile.lookingFor.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Send quick message",
-                                    tint = MaterialTheme.colorScheme.primary
+                                if (profile.playRole.isNotBlank()) {
+                                    Text(
+                                        text = "↑ ${profile.playRole}",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.tertiary
+                                    )
+                                }
+                                Text(
+                                    text = profile.lookingFor,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                        }
+
+                        Text(
+                            text = "STATS",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+
+                        if (profile.height.isNotBlank() || profile.bodyType.isNotBlank()) {
+                            Text(
+                                text = listOf(profile.height, profile.bodyType).filter { it.isNotBlank() }.joinToString(" | "),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (profile.gender.isNotBlank()) {
+                            Text(
+                                text = "Gender: ${profile.gender}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (profile.relationshipStatus.isNotBlank()) {
+                            Text(
+                                text = "Status: ${profile.relationshipStatus}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Looking for: ${profile.lookingFor}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        if (profile.playRole.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocalFireDepartment,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = profile.playRole,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "ID: ${profile.userIdTag}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (profile.bio.isNotBlank()) {
+                            Text(
+                                text = profile.bio,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+
+                        if (sentToast) {
+                            Text(
+                                text = "Message sent!",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                    }
+                }
+
+                // Bottom "Say something..." + Flame Tap + Chat bar
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 24.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = quickMessage,
+                            onValueChange = { if (it.length <= 500) quickMessage = it },
+                            placeholder = { Text("Say something...") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(99.dp),
+                            trailingIcon = {
+                                if (quickMessage.isNotBlank()) {
+                                    IconButton(
+                                        onClick = {
+                                            val txt = quickMessage.trim()
+                                            if (txt.isNotEmpty()) {
+                                                quickMessage = ""
+                                                sentToast = true
+                                                onQuickSendMessage(txt)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("modal_quick_chat_send")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = "Send",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("modal_quick_chat_input")
+                        )
+
+                        IconButton(
+                            onClick = onToggleTap,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocalFireDepartment,
+                                contentDescription = "Hot Tap",
+                                tint = if (tapped) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onOpenChat,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("modal_open_chat_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Chat,
+                                contentDescription = "Open Chat",
+                                tint = Color(0xFFFFB300),
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
                     }
                 }
@@ -335,7 +466,11 @@ fun MyProfileEditorDialog(
         lookingFor: String,
         playRole: String,
         online: Boolean,
-        avatarBase64: String?
+        avatarBase64: String?,
+        height: String,
+        bodyType: String,
+        gender: String,
+        relationshipStatus: String
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -347,6 +482,10 @@ fun MyProfileEditorDialog(
     var online by remember(profile.userId) { mutableStateOf(profile.online) }
     var lookingFor by remember(profile.userId) { mutableStateOf(profile.lookingFor) }
     var playRole by remember(profile.userId) { mutableStateOf(profile.playRole) }
+    var height by remember(profile.userId) { mutableStateOf(profile.height) }
+    var bodyType by remember(profile.userId) { mutableStateOf(profile.bodyType) }
+    var gender by remember(profile.userId) { mutableStateOf(profile.gender) }
+    var relationshipStatus by remember(profile.userId) { mutableStateOf(profile.relationshipStatus) }
     var bio by remember(profile.userId) { mutableStateOf(profile.bio) }
     var avatarBase64 by remember(profile.userId) { mutableStateOf(profile.avatarBase64) }
     var copied by remember { mutableStateOf(false) }
@@ -599,6 +738,74 @@ fun MyProfileEditorDialog(
                 }
 
                 OutlinedTextField(
+                    value = height,
+                    onValueChange = { if (it.length <= 20) height = it },
+                    label = { Text("Height (e.g. 167 cm)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Body Type",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        QueerUpConstants.BODY_TYPE_OPTIONS.forEach { option ->
+                            FilterChip(
+                                selected = bodyType == option,
+                                onClick = { bodyType = option },
+                                label = { Text(option.ifEmpty { "None" }) }
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Gender",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        QueerUpConstants.GENDER_OPTIONS.forEach { option ->
+                            FilterChip(
+                                selected = gender == option,
+                                onClick = { gender = option },
+                                label = { Text(option.ifEmpty { "None" }) }
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Relationship Status",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        QueerUpConstants.RELATIONSHIP_OPTIONS.forEach { option ->
+                            FilterChip(
+                                selected = relationshipStatus == option,
+                                onClick = { relationshipStatus = option },
+                                label = { Text(option.ifEmpty { "None" }) }
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
                     value = bio,
                     onValueChange = { if (it.length <= 160) bio = it },
                     label = { Text("About Me") },
@@ -625,7 +832,7 @@ fun MyProfileEditorDialog(
                             trimmed.isEmpty() -> errorMsg = "Display name required."
                             age !in 18..99 -> errorMsg = "Age must be 18–99."
                             else -> {
-                                onSave(trimmed, age, bio.trim(), lookingFor, playRole, online, avatarBase64)
+                                onSave(trimmed, age, bio.trim(), lookingFor, playRole, online, avatarBase64, height.trim(), bodyType, gender, relationshipStatus)
                             }
                         }
                     },

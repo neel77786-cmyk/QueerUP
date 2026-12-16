@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,6 +30,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Lock
@@ -422,7 +425,7 @@ private fun AuthenticatedQueerUpApp(
                             viewModel.prepareEmailVerification(defaultEmail)
                             showOnboardingOtp = true
                         },
-                        onSaveProfile = { name, age, bio, lookingFor, playRole, avatar, userIdTag, onDone ->
+                        onSaveProfile = { name, age, bio, lookingFor, playRole, avatar, userIdTag, height, bodyType, gender, relationshipStatus, onDone ->
                             viewModel.saveProfile(
                                 displayName = name,
                                 age = age,
@@ -433,6 +436,10 @@ private fun AuthenticatedQueerUpApp(
                                 discoverable = true,
                                 avatarBase64 = avatar,
                                 userIdTag = userIdTag,
+                                height = height,
+                                bodyType = bodyType,
+                                gender = gender,
+                                relationshipStatus = relationshipStatus,
                                 onComplete = onDone
                             )
                         },
@@ -459,10 +466,25 @@ private fun AuthenticatedQueerUpApp(
                 (incomingTapsState as? UiState.Success)?.data
                     ?.count { it.fromUid !in hiddenIds } ?: 0
             }
-            val chatsCount = remember(chatRoomsState, hiddenIds) {
+            val readChatsPrefs = remember(viewModel.currentUserId) {
+                context.getSharedPreferences("queerup_read_chats_${viewModel.currentUserId}", android.content.Context.MODE_PRIVATE)
+            }
+            val readChatTimestamps = remember(viewModel.currentUserId) {
+                androidx.compose.runtime.mutableStateMapOf<String, Long>().apply {
+                    readChatsPrefs.all.forEach { (k, v) ->
+                        if (v is Long) put(k, v)
+                    }
+                }
+            }
+            val chatsCount = remember(chatRoomsState, hiddenIds, readChatTimestamps.toMap()) {
                 (chatRoomsState as? UiState.Success)?.data?.count { room ->
                     val peer = room.participants.firstOrNull { it != viewModel.currentUserId }
-                    peer != null && peer !in hiddenIds
+                    val lastTs = room.lastUpdated?.toDate()?.time ?: 0L
+                    val lastRead = peer?.let { readChatTimestamps[it] } ?: 0L
+                    peer != null &&
+                        peer !in hiddenIds &&
+                        room.lastSenderUid != viewModel.currentUserId &&
+                        lastTs > lastRead
                 } ?: 0
             }
             val messageCountsByPeer = remember(chatRoomsState) {
@@ -506,9 +528,12 @@ private fun AuthenticatedQueerUpApp(
                                 nearbyCount = nearbyCount,
                                 myName = myProfile.displayName,
                                 myOnline = myProfile.online,
+                                myAvatarBase64 = myProfile.avatarBase64,
+                                myInitials = myProfile.initials,
+                                myGradientIndex = myProfile.gradientIndex.toInt(),
                                 onlineOnly = onlineOnly,
                                 onToggleOnlineOnly = viewModel::toggleOnlineOnly,
-                                onOpenMyProfile = { showMyProfileEditor = true },
+                                onOpenMyProfile = { viewModel.selectProfile(myProfile.userId) },
                                 onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
@@ -708,14 +733,24 @@ private fun AuthenticatedQueerUpApp(
                                 composable(ROUTE_SETTINGS) {
                                     SettingsScreen(
                                         userIdTag = myProfile.userIdTag,
+                                        displayName = myProfile.displayName,
+                                        bio = myProfile.bio,
+                                        lookingFor = myProfile.lookingFor,
                                         currentAvatarBase64 = myProfile.avatarBase64,
                                         currentInitials = myProfile.initials,
                                         unitSystem = unitSystem,
                                         themeMode = themeMode,
                                         discoverable = myProfile.discoverable,
+                                        showDistance = myProfile.showDistance,
                                         isEmailVerified = settings?.emailVerified == true || myProfile.emailVerified,
                                         verifiedEmail = settings?.verifiedEmail,
                                         onUpdateAvatar = viewModel::updateProfileAvatar,
+                                        onShowDistanceChange = viewModel::updateShowDistance,
+                                        ageFilter = ageFilter,
+                                        distanceFilter = distanceFilter,
+                                        onAgeFilterChange = viewModel::setAgeFilter,
+                                        onDistanceFilterChange = viewModel::setDistanceFilter,
+                                        onResetFilters = viewModel::resetFilters,
                                         onOpenEmailOtp = {
                                             viewModel.prepareEmailVerification(defaultEmail)
                                             navController.navigate(ROUTE_EMAIL_OTP)
@@ -757,8 +792,11 @@ private fun AuthenticatedQueerUpApp(
                                     arguments = listOf(navArgument("peerUid") { type = NavType.StringType })
                                 ) { backStackEntry ->
                                     val peerUid = backStackEntry.arguments?.getString("peerUid") ?: ""
-                                    LaunchedEffect(peerUid) {
+                                    LaunchedEffect(peerUid, activeChatMessages) {
                                         viewModel.openChatWith(peerUid)
+                                        val now = System.currentTimeMillis()
+                                        readChatTimestamps[peerUid] = now
+                                        readChatsPrefs.edit().putLong(peerUid, now).apply()
                                     }
                                     val peerProfile = profilesByUid[peerUid]
                                     ChatScreen(
@@ -779,7 +817,13 @@ private fun AuthenticatedQueerUpApp(
                                         },
                                         onSendText = { text -> viewModel.sendTextMessage(peerUid, text) },
                                         onSendPhotoBase64 = { b64 -> viewModel.sendPhotoMessage(peerUid, b64) },
-                                        onSendLocation = { distLabel -> viewModel.sendLocationMessage(peerUid, distLabel) }
+                                        onSendLocation = { distLabel -> viewModel.sendLocationMessage(peerUid, distLabel) },
+                                        quickGalleryImages = settings?.quickGalleryImages?.map {
+                                            com.example.util.ChatCrypto.decrypt("quick_gallery_${viewModel.currentUserId}", it)
+                                        } ?: emptyList(),
+                                        onSaveQuickGallery = viewModel::saveQuickGallery,
+                                        onDeleteMessageForEveryone = { msgId -> viewModel.deleteMessageForEveryone(peerUid, msgId) },
+                                        secretPhotos = (secretPhotosState as? UiState.Success)?.data ?: emptyList()
                                     )
                                 }
                             }
@@ -796,6 +840,124 @@ private fun AuthenticatedQueerUpApp(
                         .statusBarsPadding()
                         .padding(top = 64.dp)
                 )
+            }
+
+            // Global Incoming Video Call Listener (works on any screen)
+            var globalIncomingCall by remember { mutableStateOf<Triple<String, String, String>?>(null) } // callId, peerUid, callerName
+            val dismissedGlobalCalls = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+            LaunchedEffect(chatRoomsState, currentRoute) {
+                val rooms = (chatRoomsState as? UiState.Success)?.data ?: emptyList()
+                val cur = globalIncomingCall
+                if (cur != null) {
+                    val stillRinging = rooms.any { r ->
+                        r.lastMessage.startsWith("CALL_INVITE|${cur.first}|") && r.lastSenderUid != viewModel.currentUserId
+                    }
+                    val ended = rooms.any { r ->
+                        r.lastMessage.startsWith("CALL_END|${cur.first}") || r.lastMessage.startsWith("CALL_REJECT|${cur.first}")
+                    }
+                    if (!stillRinging || ended) {
+                        globalIncomingCall = null
+                    }
+                }
+                if (false && globalIncomingCall == null && currentRoute?.startsWith("chat/") != true) {
+                    val inviteRoom = rooms.firstOrNull { r ->
+                        r.lastSenderUid != viewModel.currentUserId &&
+                            r.lastMessage.startsWith("CALL_INVITE|") &&
+                            kotlin.math.abs(System.currentTimeMillis() - (r.lastUpdated?.toDate()?.time ?: 0L)) <= 120_000L
+                    }
+                    if (inviteRoom != null) {
+                        val parts = inviteRoom.lastMessage.split("|")
+                        val cId = parts.getOrNull(1)
+                        val cName = parts.getOrNull(2) ?: "Member"
+                        val peerUid = inviteRoom.lastSenderUid
+                        if (cId != null && cId !in dismissedGlobalCalls && peerUid.isNotBlank()) {
+                            globalIncomingCall = Triple(cId, peerUid, cName)
+                        }
+                    }
+                }
+            }
+
+            if (globalIncomingCall != null) {
+                val (cId, peerUid, callerName) = globalIncomingCall!!
+                val peerProfile = profilesByUid[peerUid]
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = {},
+                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+                ) {
+                    Surface(
+                        color = Color(0xFF0E0B14),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(top = 64.dp)
+                            ) {
+                                com.example.ui.components.ProfileAvatar(
+                                    initials = peerProfile?.initials ?: "QU",
+                                    gradientIndex = peerProfile?.gradientIndex?.toInt() ?: 0,
+                                    avatarBase64 = peerProfile?.avatarBase64,
+                                    online = peerProfile?.online,
+                                    size = 110.dp,
+                                    cornerRadius = 99.dp
+                                )
+                                Text(
+                                    text = peerProfile?.displayName ?: callerName,
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Incoming Video Call...",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = Color.White.copy(alpha = 0.8f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 40.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    androidx.compose.material3.FilledIconButton(
+                                        onClick = {
+                                            dismissedGlobalCalls.add(cId)
+                                            viewModel.sendTextMessage(peerUid, "CALL_REJECT|$cId")
+                                            globalIncomingCall = null
+                                        },
+                                        colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFFE53935)),
+                                        modifier = Modifier.size(64.dp)
+                                    ) {
+                                        Icon(Icons.Default.CallEnd, contentDescription = "Reject", tint = Color.White)
+                                    }
+                                    Text("Reject", color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    androidx.compose.material3.FilledIconButton(
+                                        onClick = {
+                                            dismissedGlobalCalls.add(cId)
+                                            viewModel.sendTextMessage(peerUid, "CALL_ACCEPT|$cId")
+                                            globalIncomingCall = null
+                                            navController.navigate("$ROUTE_CHAT_PREFIX/$peerUid")
+                                        },
+                                        colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFF2E7D32)),
+                                        modifier = Modifier.size(64.dp)
+                                    ) {
+                                        Icon(Icons.Default.Call, contentDescription = "Accept", tint = Color.White)
+                                    }
+                                    Text("Accept", color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // Profile Detail Dialog
@@ -835,7 +997,7 @@ private fun AuthenticatedQueerUpApp(
                         navController.navigate(ROUTE_EMAIL_OTP)
                     },
                     onDismiss = { showMyProfileEditor = false },
-                    onSave = { name, age, bio, lookingFor, playRole, online, avatarBase64 ->
+                    onSave = { name, age, bio, lookingFor, playRole, online, avatarBase64, height, bodyType, gender, relationshipStatus ->
                         viewModel.saveProfile(
                             displayName = name,
                             age = age,
@@ -845,6 +1007,10 @@ private fun AuthenticatedQueerUpApp(
                             online = online,
                             discoverable = myProfile.discoverable,
                             avatarBase64 = avatarBase64,
+                            height = height,
+                            bodyType = bodyType,
+                            gender = gender,
+                            relationshipStatus = relationshipStatus,
                             onComplete = { ok ->
                                 if (ok) {
                                     showMyProfileEditor = false
@@ -864,6 +1030,9 @@ private fun QueerUpTopBar(
     nearbyCount: Int,
     myName: String,
     myOnline: Boolean,
+    myAvatarBase64: String? = null,
+    myInitials: String = "QU",
+    myGradientIndex: Int = 0,
     onlineOnly: Boolean,
     onToggleOnlineOnly: () -> Unit,
     onOpenMyProfile: () -> Unit,
@@ -885,20 +1054,23 @@ private fun QueerUpTopBar(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f, fill = false)
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clickable(onClick = onOpenMyProfile)
+                    .testTag("my_profile_button")
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_queerup_emblem_clean),
-                    contentDescription = "QueerUp icon",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                com.example.ui.components.ProfileAvatar(
+                    initials = myInitials,
+                    gradientIndex = myGradientIndex,
+                    avatarBase64 = myAvatarBase64,
+                    online = myOnline,
+                    size = 38.dp,
+                    cornerRadius = 12.dp
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text(
-                        text = stringResource(R.string.app_name),
+                        text = myName.ifBlank { stringResource(R.string.app_name) },
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1
@@ -931,34 +1103,6 @@ private fun QueerUpTopBar(
                     ),
                     modifier = Modifier.testTag("online_only_chip")
                 )
-
-                Surface(
-                    onClick = onOpenMyProfile,
-                    shape = RoundedCornerShape(99.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.testTag("my_profile_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (myOnline) StatusOnlineGreen else StatusOfflineMuted)
-                        )
-                        Text(
-                            text = myName.take(10),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
 
                 IconButton(
                     onClick = onOpenSettings,

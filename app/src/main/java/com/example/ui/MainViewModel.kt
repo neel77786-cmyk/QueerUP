@@ -314,6 +314,12 @@ class QueerUpViewModel(
 
     fun selectProfile(userId: String?) {
         _selectedProfileId.value = userId
+        if (!userId.isNullOrBlank() && userId != currentUserId) {
+            val myName = (myProfileState.value as? UiState.Success)?.data?.displayName ?: "Member"
+            viewModelScope.launch {
+                repository.recordProfileView(userId, myName)
+            }
+        }
     }
 
     fun openChatWith(peerUid: String?) {
@@ -365,6 +371,10 @@ class QueerUpViewModel(
         discoverable: Boolean = true,
         avatarBase64: String? = null,
         userIdTag: String? = null,
+        height: String = "",
+        bodyType: String = "",
+        gender: String = "",
+        relationshipStatus: String = "",
         onComplete: (Boolean) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -378,7 +388,11 @@ class QueerUpViewModel(
                 discoverable = discoverable,
                 avatarBase64 = avatarBase64,
                 location = _myLocation.value,
-                userIdTag = userIdTag
+                userIdTag = userIdTag,
+                height = height,
+                bodyType = bodyType,
+                gender = gender,
+                relationshipStatus = relationshipStatus
             )
             result.onFailure {
                 _actionError.value = it.localizedMessage ?: "Failed to save profile."
@@ -411,6 +425,13 @@ class QueerUpViewModel(
         }
     }
 
+    fun updateShowDistance(showDistance: Boolean) {
+        viewModelScope.launch {
+            repository.updateShowDistance(showDistance)
+                .onFailure { _actionError.value = it.localizedMessage ?: "Failed to update distance visibility." }
+        }
+    }
+
     fun updateProfileAvatar(avatarBase64: String) {
         val current = myProfileState.value.let { (it as? UiState.Success)?.data } ?: return
         viewModelScope.launch {
@@ -426,6 +447,20 @@ class QueerUpViewModel(
                 location = myLocation.value,
                 userIdTag = current.userIdTag
             ).onFailure { _actionError.value = it.localizedMessage ?: "Failed to update profile photo." }
+        }
+    }
+
+    fun saveQuickGallery(images: List<String>) {
+        viewModelScope.launch {
+            repository.saveQuickGallery(images)
+                .onFailure { _actionError.value = it.localizedMessage ?: "Failed to save quick gallery." }
+        }
+    }
+
+    fun deleteMessageForEveryone(recipientUid: String, messageId: String) {
+        viewModelScope.launch {
+            repository.deleteMessageForEveryone(recipientUid, messageId)
+                .onFailure { _actionError.value = it.localizedMessage ?: "Failed to delete message." }
         }
     }
 

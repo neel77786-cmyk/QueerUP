@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AgeFilter
+import com.example.data.DiscoveryProfile
 import com.example.data.DistanceFilter
 import com.example.data.UiState
 import com.example.data.UnitSystem
@@ -92,6 +93,8 @@ fun NearbyScreen(
     onResetFilters: () -> Unit,
     onRequestLocation: () -> Unit,
     onProfileClick: (QueerUpViewModel.NearbyItem) -> Unit,
+    myProfile: DiscoveryProfile? = null,
+    onMyProfileClick: () -> Unit = {},
     columns: Int = 3,
     modifier: Modifier = Modifier
 ) {
@@ -143,106 +146,85 @@ fun NearbyScreen(
             }
         }
 
-        // Search & Filter Card
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            BeetrootCard {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+        // Top-right current user profile header
+        if (myProfile != null) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchChange,
-                        placeholder = { Text("Search name, @tag, or intent...") },
-                        leadingIcon = {
-                            Icon(imageVector = Icons.Default.Search, contentDescription = null)
-                        },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { onSearchChange("") }) {
-                                    Icon(imageVector = Icons.Default.Close, contentDescription = "Clear search")
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("nearby_search_input")
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    BeetrootCard(
+                        onClick = onMyProfileClick
                     ) {
-                        Box {
-                            FilterChip(
-                                selected = ageFilter != AgeFilter.ALL,
-                                onClick = { showAgeMenu = true },
-                                label = { Text("Age: ${ageFilter.label}") },
-                                modifier = Modifier.testTag("age_filter_chip")
-                            )
-                            DropdownMenu(
-                                expanded = showAgeMenu,
-                                onDismissRequest = { showAgeMenu = false }
-                            ) {
-                                AgeFilter.entries.forEach { option ->
-                                    DropdownMenuItem(
-                                        text = { Text(option.label) },
-                                        onClick = {
-                                            onAgeFilterChange(option)
-                                            showAgeMenu = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        Box {
-                            FilterChip(
-                                selected = distanceFilter != DistanceFilter.ALL,
-                                onClick = { showDistanceMenu = true },
-                                label = { Text(distanceFilter.label) },
-                                modifier = Modifier.testTag("distance_filter_chip")
-                            )
-                            DropdownMenu(
-                                expanded = showDistanceMenu,
-                                onDismissRequest = { showDistanceMenu = false }
-                            ) {
-                                DistanceFilter.entries.forEach { option ->
-                                    DropdownMenuItem(
-                                        text = { Text(option.label) },
-                                        onClick = {
-                                            onDistanceFilterChange(option)
-                                            showDistanceMenu = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = onResetFilters,
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("reset_filters_button")
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = myProfile.displayName.ifBlank { "Me" },
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (myProfile.online) "Online" else "Offline",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (myProfile.online) StatusOnlineGreen else StatusOfflineMuted
+                                )
+                            }
+                            com.example.ui.components.ProfileAvatar(
+                                initials = myProfile.initials.ifBlank { "QU" },
+                                gradientIndex = myProfile.gradientIndex.toInt(),
+                                avatarBase64 = myProfile.avatarBase64,
+                                online = myProfile.online,
+                                size = 36.dp,
+                                cornerRadius = 10.dp
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Reset")
                         }
                     }
                 }
             }
+        }
+
+        // Slim Search Box
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text("Search name, @tag, or intent...", style = MaterialTheme.typography.bodySmall) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onSearchChange("") },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear search",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("nearby_search_input")
+            )
         }
 
         when (nearbyState) {
@@ -317,143 +299,99 @@ private fun NearbyProfileCard(
             .aspectRatio(0.92f)
             .testTag("profile_card_${profile.userId}")
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(6.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .clip(RoundedCornerShape(14.dp))
+                .background(avatarGradientBrush(profile.gradientIndex.toInt()))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center
         ) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = "${profile.displayName} photo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text(
+                    text = profile.initials.ifBlank { "QU" },
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = Color.White.copy(alpha = 0.92f)
+                )
+            }
+
+            // Online status dot (top-right)
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(avatarGradientBrush(profile.gradientIndex.toInt()))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap,
-                        contentDescription = "${profile.displayName} photo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Text(
-                        text = profile.initials.ifBlank { "QU" },
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = Color.White.copy(alpha = 0.92f)
-                    )
-                }
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(if (profile.online) StatusOnlineGreen else StatusOfflineMuted)
+                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+            )
 
-                // Online status dot
-                Box(
+            // Tapped heart badge (top-left)
+            if (item.tapped) {
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(11.dp)
-                        .clip(CircleShape)
-                        .background(if (profile.online) StatusOnlineGreen else StatusOfflineMuted)
-                        .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                )
-
-                // Tapped heart badge
-                if (item.tapped) {
-                    Surface(
-                        shape = RoundedCornerShape(99.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Favorite,
-                            contentDescription = "Tapped",
-                            tint = Color.White,
-                            modifier = Modifier
-                                .padding(horizontal = 7.dp, vertical = 4.dp)
-                                .size(13.dp)
-                        )
-                    }
-                }
-
-                // Active chat badge + intent chip
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .padding(8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(99.dp),
-                        color = Color.Black.copy(alpha = 0.55f)
-                    ) {
-                        Text(
-                            text = profile.lookingFor,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-
-                    if (hasActiveChat) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Chat,
-                                contentDescription = "Active chat",
-                                tint = Color.White,
-                                modifier = Modifier
-                                    .padding(5.dp)
-                                    .size(12.dp)
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Favorite,
+                        contentDescription = "Tapped",
+                        tint = Color.White,
+                        modifier = Modifier
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                            .size(12.dp)
+                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
+            // Name & active chat overlaid on bottom of photo
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "${profile.displayName}, ${profile.age}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                if (profile.emailVerified) {
-                    Icon(
-                        imageVector = Icons.Default.Verified,
-                        contentDescription = "Email verified",
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.size(15.dp)
-                    )
+
+                if (hasActiveChat) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Chat,
+                            contentDescription = "Active chat",
+                            tint = Color.White,
+                            modifier = Modifier
+                                .padding(4.dp)
+                                .size(10.dp)
+                        )
+                    }
                 }
             }
-            Text(
-                text = formatDistance(item.distanceMeters, unitSystem),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

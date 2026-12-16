@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
+import android.accounts.AccountManager
+import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -32,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Key
@@ -585,6 +591,31 @@ private fun SignInScreen(
     onAuthError: (String) -> Unit
 ) {
     val focusManager = LocalFocusManager.current
+    var pickerLaunchedOnce by remember { mutableStateOf(false) }
+    val accountPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val pickedEmail = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+            if (!pickedEmail.isNullOrBlank()) {
+                onEmailChange(pickedEmail)
+            }
+        }
+    }
+    fun openEmailAccountPicker() {
+        try {
+            val intent = AccountManager.newChooseAccountIntent(
+                null,
+                null,
+                arrayOf("com.google"),
+                null,
+                null,
+                null,
+                null
+            )
+            accountPickerLauncher.launch(intent)
+        } catch (_: Exception) {}
+    }
 
     Scaffold(
         topBar = {
@@ -783,6 +814,31 @@ private fun CreateAccountScreen(
     onAuthError: (String) -> Unit
 ) {
     val focusManager = LocalFocusManager.current
+    var pickerLaunchedOnce by remember { mutableStateOf(false) }
+    val accountPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val pickedEmail = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+            if (!pickedEmail.isNullOrBlank()) {
+                onEmailChange(pickedEmail)
+            }
+        }
+    }
+    fun openEmailAccountPicker() {
+        try {
+            val intent = AccountManager.newChooseAccountIntent(
+                null,
+                null,
+                arrayOf("com.google"),
+                null,
+                null,
+                null,
+                null
+            )
+            accountPickerLauncher.launch(intent)
+        } catch (_: Exception) {}
+    }
 
     Scaffold(
         topBar = {
@@ -836,6 +892,11 @@ private fun CreateAccountScreen(
                         onValueChange = onEmailChange,
                         label = { Text("Email Address") },
                         leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(onClick = { openEmailAccountPicker() }) {
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose saved email")
+                            }
+                        },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Email,
@@ -844,6 +905,12 @@ private fun CreateAccountScreen(
                         keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onFocusChanged { state ->
+                                if (state.isFocused && email.isBlank() && !pickerLaunchedOnce) {
+                                    pickerLaunchedOnce = true
+                                    openEmailAccountPicker()
+                                }
+                            }
                             .testTag("signup_email_field"),
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = BeetPrimary)

@@ -141,7 +141,9 @@ class QueerUpRepository(
                     snapshot.toObjects(
                         SecretPhoto::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    ).map { photo ->
+                        photo.copy(imageData = ChatCrypto.decrypt("secret_$uid", photo.imageData))
+                    }.sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .catch { error ->
                     logStreamError(error, OperationType.LIST, path, uid)
@@ -230,6 +232,7 @@ class QueerUpRepository(
                         )?.let { msg ->
                             msg.copy(
                                 id = doc.id,
+                                isPending = doc.metadata.hasPendingWrites(),
                                 text = ChatCrypto.decrypt(chatId, msg.text),
                                 imageData = msg.imageData?.let { ChatCrypto.decrypt(chatId, it) },
                                 locationDetail = msg.locationDetail?.let { ChatCrypto.decrypt(chatId, it) }
@@ -249,6 +252,24 @@ class QueerUpRepository(
 
     // --- Profile Mutations ---
 
+    suspend fun updateShowDistance(showDistance: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        return try {
+            db.collection("profiles").document(uid)
+                .update(
+                    mapOf(
+                        "showDistance" to showDistance,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveProfile(
         displayName: String,
         age: Int,
@@ -259,7 +280,11 @@ class QueerUpRepository(
         discoverable: Boolean,
         avatarBase64: String? = null,
         location: LocationCoords? = null,
-        userIdTag: String? = null
+        userIdTag: String? = null,
+        height: String = "",
+        bodyType: String = "",
+        gender: String = "",
+        relationshipStatus: String = ""
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Must be signed in"))
@@ -292,8 +317,16 @@ class QueerUpRepository(
                     "bio" to cleanBio,
                     "lookingFor" to safeLookingFor,
                     "playRole" to safePlayRole,
+                    "height" to height.trim().take(20),
+                    "bodyType" to bodyType.trim().take(24),
+                    "gender" to gender.trim().take(24),
+                    "relationshipStatus" to relationshipStatus.trim().take(30),
                     "initials" to initials,
                     "gradientIndex" to gradientIdx.toLong(),
+                    "height" to height.trim().take(20),
+                    "bodyType" to bodyType.trim().take(24),
+                    "gender" to gender.trim().take(24),
+                    "relationshipStatus" to relationshipStatus.trim().take(30),
                     "online" to online,
                     "discoverable" to discoverable,
                     "emailVerified" to alreadyVerified,
@@ -315,7 +348,15 @@ class QueerUpRepository(
                     "bio" to cleanBio,
                     "lookingFor" to safeLookingFor,
                     "playRole" to safePlayRole,
+                    "height" to height.trim().take(20),
+                    "bodyType" to bodyType.trim().take(24),
+                    "gender" to gender.trim().take(24),
+                    "relationshipStatus" to relationshipStatus.trim().take(30),
                     "initials" to initials,
+                    "height" to height.trim().take(20),
+                    "bodyType" to bodyType.trim().take(24),
+                    "gender" to gender.trim().take(24),
+                    "relationshipStatus" to relationshipStatus.trim().take(30),
                     "online" to online,
                     "discoverable" to discoverable,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -514,11 +555,12 @@ class QueerUpRepository(
             ?: return Result.failure(IllegalStateException("Must be signed in"))
         val docRef = db.collection("users").document(uid).collection("secret_photos").document()
         return try {
-            require(imageDataBase64.length in 10..500_000) { "Image size exceeds private vault limit." }
+            val encryptedImageData = ChatCrypto.encrypt("secret_$uid", imageDataBase64)
+            require(encryptedImageData.length in 10..500_000) { "Image size exceeds private vault limit." }
             docRef.set(
                 mapOf(
                     "userId" to uid,
-                    "imageData" to imageDataBase64,
+                    "imageData" to encryptedImageData,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -559,6 +601,10 @@ class QueerUpRepository(
             if (currentlyTapped) {
                 docRef.delete().await()
             } else {
+                try {
+                    val existing = docRef.get().await()
+                    if (existing.exists()) docRef.delete().await()
+                } catch (_: Exception) {}
                 val safeName = myDisplayName.trim().ifEmpty { "Member" }.take(24)
                 docRef.set(
                     mapOf(
@@ -578,7 +624,70 @@ class QueerUpRepository(
         }
     }
 
+    suspend fun recordProfileView(targetUid: String, myDisplayName: String) {
+        val uid = auth.currentUser?.uid ?: return
+        if (targetUid.isBlank() || targetUid == uid) return
+        val tapId = "${uid}_${targetUid}"
+        val docRef = db.collection("taps").document(tapId)
+        try {
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                val safeName = "${myDisplayName.trim().ifEmpty { "Member" }.take(18)}|VIEW"
+                docRef.set(
+                    mapOf(
+                        "fromUid" to uid,
+                        "fromName" to safeName,
+                        "toUid" to targetUid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        } catch (_: Exception) {}
+    }
+
     // --- Direct Chat Atomic WriteBatch ---
+
+    suspend fun saveQuickGallery(images: List<String>): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        return try {
+            ensureUserSettingsInitialized(uid)
+            val encryptedImages = images.take(12).map { ChatCrypto.encrypt("quick_gallery_$uid", it) }
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "quickGalleryImages" to encryptedImages,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMessageForEveryone(recipientUid: String, messageId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        val chatId = getChatRoomId(uid, recipientUid)
+        return try {
+            db.collection("chats").document(chatId)
+                .collection("messages").document(messageId)
+                .update(
+                    mapOf(
+                        "msgType" to "text",
+                        "text" to "__DELETED__",
+                        "imageData" to FieldValue.delete(),
+                        "locationDetail" to FieldValue.delete()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     suspend fun sendMessage(
         recipientUid: String,
@@ -601,9 +710,13 @@ class QueerUpRepository(
             if (locationDetail != null) require(locationDetail.length <= 200) { "Location text too long." }
 
             val participants = listOf(uid, recipientUid).sorted()
-            val previewText = when (msgType) {
-                "photo" -> "🔒 Photo"
-                "location" -> "🔒 Location"
+            val previewText = when {
+                cleanText.startsWith("CALL_INVITE|") ||
+                    cleanText.startsWith("CALL_ACCEPT|") ||
+                    cleanText.startsWith("CALL_REJECT|") ||
+                    cleanText.startsWith("CALL_END|") -> cleanText.take(120)
+                msgType == "photo" -> "🔒 Photo"
+                msgType == "location" -> "🔒 Location"
                 else -> "🔒 Encrypted message"
             }
 

@@ -137,7 +137,7 @@ fun ProfileAvatar(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(6.dp)
+                    .padding(2.dp)
                     .size(10.dp)
                     .clip(CircleShape)
                     .background(if (online) StatusOnlineGreen else StatusOfflineMuted)

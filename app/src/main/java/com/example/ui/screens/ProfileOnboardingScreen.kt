@@ -95,6 +95,10 @@ fun ProfileOnboardingScreen(
         playRole: String,
         avatarBase64: String?,
         userIdTag: String,
+        height: String,
+        bodyType: String,
+        gender: String,
+        relationshipStatus: String,
         onDone: (Boolean) -> Unit
     ) -> Unit,
     onSignOutClick: () -> Unit,
@@ -111,6 +115,10 @@ fun ProfileOnboardingScreen(
     var ageText by remember { mutableStateOf("24") }
     var lookingFor by remember { mutableStateOf("Dates") }
     var playRole by remember { mutableStateOf("") }
+    var height by remember { mutableStateOf("") }
+    var bodyType by remember { mutableStateOf("") }
+    var gender by remember { mutableStateOf("") }
+    var relationshipStatus by remember { mutableStateOf("") }
     var bio by remember { mutableStateOf("") }
     var avatarBase64 by remember { mutableStateOf<String?>(null) }
 
@@ -335,6 +343,60 @@ fun ProfileOnboardingScreen(
                                 modifier = Modifier.testTag(
                                     "onboarding_role_${label.lowercase().replace(" ", "_")}"
                                 )
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = height,
+                        onValueChange = { if (it.length <= 20) height = it },
+                        label = { Text("Height (e.g. 167 cm)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(text = "Body Type", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        QueerUpConstants.BODY_TYPE_OPTIONS.forEach { option ->
+                            FilterChip(
+                                selected = bodyType == option,
+                                onClick = { bodyType = option },
+                                label = { Text(option.ifEmpty { "None" }) }
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(text = "Gender", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        QueerUpConstants.GENDER_OPTIONS.forEach { option ->
+                            FilterChip(
+                                selected = gender == option,
+                                onClick = { gender = option },
+                                label = { Text(option.ifEmpty { "None" }) }
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(text = "Relationship Status", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        QueerUpConstants.RELATIONSHIP_OPTIONS.forEach { option ->
+                            FilterChip(
+                                selected = relationshipStatus == option,
+                                onClick = { relationshipStatus = option },
+                                label = { Text(option.ifEmpty { "None" }) }
                             )
                         }
                     }
@@ -600,7 +662,11 @@ fun ProfileOnboardingScreen(
                                     lookingFor,
                                     playRole,
                                     avatarBase64,
-                                    generatedUserId
+                                    generatedUserId,
+                                    height.trim(),
+                                    bodyType,
+                                    gender,
+                                    relationshipStatus
                                 ) { ok ->
                                     isSaving = false
                                     if (!ok) errorMsg = "Could not create account. Please try again."

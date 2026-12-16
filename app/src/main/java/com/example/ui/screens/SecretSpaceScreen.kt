@@ -4,8 +4,12 @@ import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,12 +33,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +50,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -87,10 +96,10 @@ fun SecretSpaceScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // Enable FLAG_SECURE while Secret Space is unlocked to block screenshots/screen recording
-    DisposableEffect(isUnlocked) {
+    // Enable FLAG_SECURE while Secret Space is open to block screenshots/screen recording
+    DisposableEffect(Unit) {
         val window = context.findActivity()?.window
-        if (isUnlocked && window != null) {
+        if (window != null) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         onDispose {
@@ -98,7 +107,7 @@ fun SecretSpaceScreen(
         }
     }
 
-    if (!isUnlocked) {
+    if (false) {
         var pinInput by remember { mutableStateOf("") }
         var pinError by remember { mutableStateOf<String?>(null) }
 
@@ -208,8 +217,31 @@ fun SecretSpaceScreen(
             }
         }
     } else {
-        val photos = (photosState as? UiState.Success)?.data ?: emptyList()
+        val rawPhotos = (photosState as? UiState.Success)?.data ?: emptyList()
+        val parsedPhotos = remember(rawPhotos) {
+            rawPhotos.map { photo ->
+                val raw = photo.imageData
+                if (raw.startsWith("ALBUM:") && raw.contains("|")) {
+                    val album = raw.removePrefix("ALBUM:").substringBefore("|").ifBlank { "My Album" }
+                    val b64 = raw.substringAfter("|")
+                    Triple(photo.id, album, b64)
+                } else {
+                    Triple(photo.id, "My Album", raw)
+                }
+            }
+        }
+        val customAlbums = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+        val allAlbums = remember(parsedPhotos, customAlbums.toList()) {
+            (listOf("My Album") + parsedPhotos.map { it.second } + customAlbums).distinct()
+        }
+        var selectedAlbum by remember { mutableStateOf("My Album") }
+        var showCreateAlbumDialog by remember { mutableStateOf(false) }
+        var newAlbumName by remember { mutableStateOf("") }
         var uploadError by remember { mutableStateOf<String?>(null) }
+
+        val albumPhotos = remember(parsedPhotos, selectedAlbum) {
+            parsedPhotos.filter { it.second == selectedAlbum }
+        }
 
         val photoPicker = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
@@ -220,11 +252,11 @@ fun SecretSpaceScreen(
                         val encoded = ImageUtils.encodeUriToBase64Jpeg(
                             context = context,
                             uri = uri,
-                            maxDimension = 720,
-                            quality = 72
+                            maxDimension = 480,
+                            quality = 60
                         )
                         if (encoded != null) {
-                            onUploadPhotoBase64(encoded)
+                            onUploadPhotoBase64("ALBUM:$selectedAlbum|$encoded")
                             uploadError = null
                         } else {
                             uploadError = "One or more photos could not be processed."
@@ -234,11 +266,47 @@ fun SecretSpaceScreen(
             }
         }
 
+        if (showCreateAlbumDialog) {
+            AlertDialog(
+                onDismissRequest = { showCreateAlbumDialog = false },
+                title = { Text("Create New Album") },
+                text = {
+                    OutlinedTextField(
+                        value = newAlbumName,
+                        onValueChange = { if (it.length <= 24) newAlbumName = it },
+                        label = { Text("Album Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val clean = newAlbumName.trim()
+                            if (clean.isNotEmpty()) {
+                                if (clean !in customAlbums) customAlbums.add(clean)
+                                selectedAlbum = clean
+                                newAlbumName = ""
+                                showCreateAlbumDialog = false
+                            }
+                        }
+                    ) {
+                        Text("Create")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCreateAlbumDialog = false }) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+
         LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+            columns = GridCells.Fixed(3),
             contentPadding = PaddingValues(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = modifier.fillMaxSize()
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -265,12 +333,12 @@ fun SecretSpaceScreen(
                                 )
                                 Column {
                                     Text(
-                                        text = stringResource(R.string.secret_space_title),
+                                        text = selectedAlbum,
                                         style = MaterialTheme.typography.titleLarge,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Private Vault • ${photos.size} photo${if (photos.size == 1) "" else "s"}",
+                                        text = "Only you see the album name • ${albumPhotos.size} items",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -282,7 +350,7 @@ fun SecretSpaceScreen(
                                 color = MaterialTheme.colorScheme.primaryContainer
                             ) {
                                 Text(
-                                    text = "Auto-locks in ${secondsLeft}s",
+                                    text = "Private",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.tertiary,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -291,19 +359,26 @@ fun SecretSpaceScreen(
                         }
 
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Shield,
-                                contentDescription = null,
-                                tint = VerifiedEmerald,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.secret_shield_active),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = VerifiedEmerald
+                            allAlbums.forEach { album ->
+                                FilterChip(
+                                    selected = selectedAlbum == album,
+                                    onClick = { selectedAlbum = album },
+                                    label = { Text(album) },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    }
+                                )
+                            }
+                            FilterChip(
+                                selected = false,
+                                onClick = { showCreateAlbumDialog = true },
+                                label = { Text("+ New Album") }
                             )
                         }
 
@@ -314,96 +389,78 @@ fun SecretSpaceScreen(
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
+                    }
+                }
+            }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            items(albumPhotos, key = { it.first }) { (photoId, _, base64) ->
+                val bitmap = remember(base64) {
+                    ImageUtils.decodeBase64ToImageBitmap(base64)
+                }
+                BeetrootCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (bitmap != null) {
+                            Image(
+                                bitmap = bitmap,
+                                contentDescription = "Private vault photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        IconButton(
+                            onClick = { onDeletePhoto(photoId) },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(2.dp)
+                                .size(32.dp)
+                                .testTag("delete_secret_photo_$photoId")
                         ) {
-                            Button(
-                                onClick = {
-                                    photoPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.7f),
+                                modifier = Modifier.size(22.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Delete private photo",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
                                     )
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("secret_upload_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AddPhotoAlternate,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Add Photo")
-                            }
-                            OutlinedButton(
-                                onClick = onLockVault,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("secret_lock_button")
-                            ) {
-                                Text("Lock Vault")
+                                }
                             }
                         }
                     }
                 }
             }
 
-            if (photos.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    EmptyStateCard(
-                        icon = Icons.Default.Lock,
-                        title = "Secret Vault Empty",
-                        subtitle = stringResource(R.string.empty_secret)
-                    )
-                }
-            } else {
-                items(photos, key = { it.id }) { photo ->
-                    val bitmap = remember(photo.imageData) {
-                        ImageUtils.decodeBase64ToImageBitmap(photo.imageData)
-                    }
-                    BeetrootCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                    ) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            if (bitmap != null) {
-                                Image(
-                                    bitmap = bitmap,
-                                    contentDescription = "Private vault photo",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            IconButton(
-                                onClick = { onDeletePhoto(photo.id) },
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .size(48.dp)
-                                    .testTag("delete_secret_photo_${photo.id}")
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.Black.copy(alpha = 0.7f),
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "Delete private photo",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
+            // + Add Photo Box inside the album grid
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .clickable {
+                            photoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
                         }
+                        .testTag("secret_upload_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Add Photo to Album",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(32.dp)
+                        )
                     }
                 }
             }

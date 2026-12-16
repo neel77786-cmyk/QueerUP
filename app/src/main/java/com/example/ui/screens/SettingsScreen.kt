@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,8 +30,11 @@ import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -37,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -55,6 +61,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AgeFilter
+import com.example.data.DistanceFilter
 import com.example.data.ThemeMode
 import com.example.data.UnitSystem
 import com.example.ui.components.BeetrootCard
@@ -69,15 +77,25 @@ import androidx.compose.runtime.rememberCoroutineScope
 @Composable
 fun SettingsScreen(
     userIdTag: String,
+    displayName: String = "",
+    bio: String = "",
+    lookingFor: String = "",
     currentAvatarBase64: String?,
     currentInitials: String,
     unitSystem: UnitSystem,
     themeMode: ThemeMode,
     discoverable: Boolean,
+    showDistance: Boolean = true,
     isEmailVerified: Boolean,
     verifiedEmail: String?,
     onUpdateAvatar: (String) -> Unit,
+    onShowDistanceChange: (Boolean) -> Unit = {},
     onOpenEmailOtp: () -> Unit,
+    ageFilter: AgeFilter = AgeFilter.ALL,
+    distanceFilter: DistanceFilter = DistanceFilter.ALL,
+    onAgeFilterChange: (AgeFilter) -> Unit = {},
+    onDistanceFilterChange: (DistanceFilter) -> Unit = {},
+    onResetFilters: () -> Unit = {},
     onUnitChange: (UnitSystem) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
     onDiscoverableChange: (Boolean) -> Unit,
@@ -91,7 +109,9 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var copied by remember { mutableStateOf(false) }
-    var activePolicyTab by remember { mutableStateOf<PolicyTab?>(null) }
+    var showAgeMenu by remember { mutableStateOf(false) }
+    var showDistanceMenu by remember { mutableStateOf(false) }
+    var showProfileInfoDialog by remember { mutableStateOf(false) }
 
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -146,8 +166,10 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Profile Photo
-            BeetrootCard {
+            // Top Profile Card (click to view profile info & User ID)
+            BeetrootCard(
+                onClick = { showProfileInfoDialog = true }
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -165,15 +187,24 @@ fun SettingsScreen(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Profile Photo",
+                            text = displayName.ifBlank { "My Profile" },
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Text(
-                            text = "Upload or change your display picture",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.14f),
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            Text(
+                                text = "ID: $userIdTag",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                                ),
+                                color = androidx.compose.ui.graphics.Color.White,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                     OutlinedButton(
                         onClick = {
@@ -320,6 +351,7 @@ fun SettingsScreen(
             }
 
             // Email OTP Verification
+            // Nearby Filters
             BeetrootCard {
                 Column(
                     modifier = Modifier
@@ -327,41 +359,92 @@ fun SettingsScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Text(
+                        text = "Nearby Filters",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = if (isEmailVerified) Icons.Default.Verified else Icons.Default.MarkEmailRead,
-                            contentDescription = null,
-                            tint = if (isEmailVerified) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box {
+                            FilterChip(
+                                selected = ageFilter != AgeFilter.ALL,
+                                onClick = { showAgeMenu = true },
+                                label = { Text("Age: ${ageFilter.label}") }
+                            )
+                            DropdownMenu(
+                                expanded = showAgeMenu,
+                                onDismissRequest = { showAgeMenu = false }
+                            ) {
+                                AgeFilter.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(option.label) },
+                                        onClick = {
+                                            onAgeFilterChange(option)
+                                            showAgeMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        Box {
+                            FilterChip(
+                                selected = distanceFilter != DistanceFilter.ALL,
+                                onClick = { showDistanceMenu = true },
+                                label = { Text(distanceFilter.label) }
+                            )
+                            DropdownMenu(
+                                expanded = showDistanceMenu,
+                                onDismissRequest = { showDistanceMenu = false }
+                            ) {
+                                DistanceFilter.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(option.label) },
+                                        onClick = {
+                                            onDistanceFilterChange(option)
+                                            showDistanceMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedButton(onClick = onResetFilters) {
+                            Text("Reset")
+                        }
+                    }
+                }
+            }
+
+            // Distance Visibility (Show / Hide KM)
+            BeetrootCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Email Verification",
+                            text = "Show Distance",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        Text(
+                            text = if (showDistance) "Distance (KM) is visible on your profile" else "Distance (KM) is hidden",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                    Text(
-                        text = if (isEmailVerified && !verifiedEmail.isNullOrBlank()) {
-                            "Verified: $verifiedEmail"
-                        } else {
-                            "Verify your email via Firebase Authentication to show a verified badge on your profile."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isEmailVerified) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                    Switch(
+                        checked = showDistance,
+                        onCheckedChange = onShowDistanceChange
                     )
-                    OutlinedButton(
-                        onClick = onOpenEmailOtp,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("settings_verify_email_button")
-                    ) {
-                        Text(if (isEmailVerified) "View Verification Status" else "Verify Email")
-                    }
                 }
             }
 
@@ -437,63 +520,41 @@ fun SettingsScreen(
             }
 
             // Terms & Conditions and Privacy Policy
-            BeetrootCard {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Gavel,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Legal & Community Policies",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { activePolicyTab = PolicyTab.TERMS },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("settings_terms_button")
-                        ) {
-                            Text("Terms & Conditions")
-                        }
-                        OutlinedButton(
-                            onClick = { activePolicyTab = PolicyTab.PRIVACY },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("settings_privacy_button")
-                        ) {
-                            Text("Privacy Policy")
-                        }
-                    }
-                }
-            }
         }
     }
 
-    activePolicyTab?.let { tab ->
-        TermsAndPolicyDialog(
-            initialTab = tab,
-            onDismiss = { activePolicyTab = null }
+    if (showProfileInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showProfileInfoDialog = false },
+            title = { Text(displayName.ifBlank { "Profile Info" }) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "User ID: $userIdTag",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (lookingFor.isNotBlank()) {
+                        Text(
+                            text = "Looking for: $lookingFor",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (bio.isNotBlank()) {
+                        Text(
+                            text = "Bio: $bio",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                OutlinedButton(onClick = { showProfileInfoDialog = false }) {
+                    Text("Close")
+                }
+            }
         )
     }
 }
