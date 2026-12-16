@@ -9,7 +9,7 @@ import java.net.URL
 
 object VercelOtpService {
     private const val TAG = "VercelOtpService"
-    const val DEFAULT_BASE_URL = "https://queerup-neel777.vercel.app"
+    const val DEFAULT_BASE_URL = "https://queerup.vercel.app"
     private val pendingTokens = mutableMapOf<String, String>()
 
     data class SendOtpResult(
