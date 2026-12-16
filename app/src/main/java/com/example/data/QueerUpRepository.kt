@@ -711,6 +711,7 @@ class QueerUpRepository(
 
             val participants = listOf(uid, recipientUid).sorted()
             val previewText = when {
+                imageData?.startsWith("WEBRTC_") == true -> "📹 Video Call"
                 cleanText.startsWith("CALL_INVITE|") ||
                     cleanText.startsWith("CALL_ACCEPT|") ||
                     cleanText.startsWith("CALL_REJECT|") ||

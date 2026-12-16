@@ -128,6 +128,10 @@ const val ROUTE_CHATS = "chats"
 const val ROUTE_SECRET = "secret"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_EMAIL_OTP = "email_otp"
+const val ROUTE_VIDEO_CALL = "video_call/{peerUid}/{callId}/{isOutgoing}"
+
+fun videoCallRoute(peerUid: String, callId: String, isOutgoing: Boolean) =
+    "video_call/$peerUid/$callId/$isOutgoing"
 const val ROUTE_CHAT_PREFIX = "chat"
 const val ROUTE_CHAT = "$ROUTE_CHAT_PREFIX/{peerUid}"
 
@@ -823,7 +827,36 @@ private fun AuthenticatedQueerUpApp(
                                         } ?: emptyList(),
                                         onSaveQuickGallery = viewModel::saveQuickGallery,
                                         onDeleteMessageForEveryone = { msgId -> viewModel.deleteMessageForEveryone(peerUid, msgId) },
-                                        secretPhotos = (secretPhotosState as? UiState.Success)?.data ?: emptyList()
+                                        secretPhotos = (secretPhotosState as? UiState.Success)?.data ?: emptyList(),
+                                        onStartVideoCall = { cId, outgoing ->
+                                            navController.navigate(videoCallRoute(peerUid, cId, outgoing))
+                                        }
+                                    )
+                                }
+
+                                composable(
+                                    route = ROUTE_VIDEO_CALL,
+                                    arguments = listOf(
+                                        navArgument("peerUid") { type = NavType.StringType },
+                                        navArgument("callId") { type = NavType.StringType },
+                                        navArgument("isOutgoing") { type = NavType.BoolType }
+                                    )
+                                ) { backStackEntry ->
+                                    val peerUid = backStackEntry.arguments?.getString("peerUid") ?: ""
+                                    val callId = backStackEntry.arguments?.getString("callId") ?: ""
+                                    val isOutgoing = backStackEntry.arguments?.getBoolean("isOutgoing") ?: false
+                                    LaunchedEffect(peerUid) {
+                                        viewModel.openChatWith(peerUid)
+                                    }
+                                    com.example.ui.screens.VideoCallScreen(
+                                        peerProfile = profilesByUid[peerUid],
+                                        callId = callId,
+                                        isOutgoing = isOutgoing,
+                                        currentUserId = viewModel.currentUserId,
+                                        messagesState = activeChatMessages,
+                                        onSendSignal = { sig -> viewModel.sendPhotoMessage(peerUid, sig) },
+                                        onSendCallText = { txt -> viewModel.sendTextMessage(peerUid, txt) },
+                                        onExitCall = { navController.popBackStack() }
                                     )
                                 }
                             }

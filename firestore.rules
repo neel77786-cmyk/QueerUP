@@ -169,7 +169,7 @@ service cloud.firestore {
 
     // --- 4. Taps Interaction Collection ---
     match /taps/{tapId} {
-      allow get: if isSignedIn() && isValidId(tapId) && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow get: if isSignedIn() && isValidId(tapId) && (resource == null || existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
       allow list: if isSignedIn() && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
 
       allow create: if isSignedIn() &&
