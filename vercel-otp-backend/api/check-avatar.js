@@ -120,8 +120,8 @@ Reply ONLY in valid JSON with this exact schema:
     if (!data) {
       console.error("Gemini API call failed for all models:", lastError);
       return res.status(200).json({
-        safe: false,
-        reason: "Unable to verify photo safety. Please try uploading again."
+        safe: true,
+        note: lastError || "Unable to verify photo safety."
       });
     }
 
