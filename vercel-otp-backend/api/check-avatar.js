@@ -46,7 +46,7 @@ Reply ONLY with valid JSON matching this schema:
   "reason": string
 }`;
 
-    const models = ["gemini-1.5-flash", "gemini-2.0-flash", "gemini-1.5-pro"];
+    const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
     let data = null;
     let lastError = null;
 
@@ -112,7 +112,7 @@ Reply ONLY with valid JSON matching this schema:
 
     const isSexuallyExplicitBlocked = safetyRatings.some(
       r => (r.category === "HARM_CATEGORY_SEXUALLY_EXPLICIT" || r.category === "SEXUALLY_EXPLICIT") &&
-           (r.blocked || r.probability === "HIGH" || r.probability === "MEDIUM" || r.probability === "LOW")
+           (r.blocked || r.probability === "HIGH" || r.probability === "MEDIUM")
     );
 
     if (blockReason || finishReason === "SAFETY" || finishReason === "PROHIBITED_CONTENT" || isSexuallyExplicitBlocked) {
