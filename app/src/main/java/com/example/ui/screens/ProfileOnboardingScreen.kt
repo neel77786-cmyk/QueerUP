@@ -61,6 +61,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.QueerUpConstants
@@ -127,6 +128,7 @@ fun ProfileOnboardingScreen(
 
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var avatarWarning by remember { mutableStateOf<String?>(null) }
+    var isCheckingAvatar by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -135,6 +137,7 @@ fun ProfileOnboardingScreen(
         if (uri != null) {
             scope.launch {
                 avatarWarning = null
+                isCheckingAvatar = true
                 val encoded = ImageUtils.encodeUriToBase64Jpeg(context, uri, maxDimension = 360, quality = 70)
                 if (encoded != null) {
                     val (isSafe, reason) = com.example.auth.VercelOtpService.checkProfileAvatar(encoded)
@@ -146,6 +149,7 @@ fun ProfileOnboardingScreen(
                 } else {
                     errorMsg = "Could not load selected photo."
                 }
+                isCheckingAvatar = false
             }
         }
     }
@@ -206,15 +210,22 @@ fun ProfileOnboardingScreen(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
+                            enabled = !isCheckingAvatar,
                             modifier = Modifier.testTag("onboarding_upload_photo_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.AddAPhoto,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (avatarBase64 == null) "Add Photo" else "Change Photo")
+                            if (isCheckingAvatar) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Checking...")
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.AddAPhoto,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (avatarBase64 == null) "Add Photo" else "Change Photo")
+                            }
                         }
                         if (avatarWarning != null) {
                             Text(

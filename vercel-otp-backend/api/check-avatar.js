@@ -42,6 +42,15 @@ module.exports = async (req, res) => {
     );
 
     const data = await response.json();
+    const blockReason = data?.promptFeedback?.blockReason;
+    const finishReason = data?.candidates?.[0]?.finishReason;
+    if (blockReason || finishReason === "SAFETY" || finishReason === "PROHIBITED_CONTENT") {
+      return res.status(200).json({
+        safe: false,
+        reason: "Nude or explicit photos are not allowed. Please upload another photo."
+      });
+    }
+
     const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
     const parsed = JSON.parse(text);
     const isSafe = parsed.safe !== false;

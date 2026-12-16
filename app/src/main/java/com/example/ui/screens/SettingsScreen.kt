@@ -113,6 +113,7 @@ fun SettingsScreen(
     var showDistanceMenu by remember { mutableStateOf(false) }
     var showProfileInfoDialog by remember { mutableStateOf(false) }
     var avatarWarning by remember { mutableStateOf<String?>(null) }
+    var isCheckingAvatar by remember { mutableStateOf(false) }
 
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -120,6 +121,7 @@ fun SettingsScreen(
         if (uri != null) {
             scope.launch {
                 avatarWarning = null
+                isCheckingAvatar = true
                 val encoded = ImageUtils.encodeUriToBase64Jpeg(context, uri, maxDimension = 512, quality = 75)
                 if (encoded != null) {
                     val (isSafe, reason) = com.example.auth.VercelOtpService.checkProfileAvatar(encoded)
@@ -129,6 +131,7 @@ fun SettingsScreen(
                         avatarWarning = reason ?: "⚠ Nude or explicit photos are not allowed. Please upload another photo."
                     }
                 }
+                isCheckingAvatar = false
             }
         }
     }
@@ -218,9 +221,19 @@ fun SettingsScreen(
                             avatarPicker.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
-                        }
+                        },
+                        enabled = !isCheckingAvatar
                     ) {
-                        Text(if (currentAvatarBase64.isNullOrBlank()) "Upload" else "Change")
+                        if (isCheckingAvatar) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Checking...")
+                        } else {
+                            Text(if (currentAvatarBase64.isNullOrBlank()) "Upload" else "Change")
+                        }
                     }
                 }
             }
