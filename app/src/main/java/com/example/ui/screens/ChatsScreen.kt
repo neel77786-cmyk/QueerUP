@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,11 +15,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,10 +55,24 @@ fun ChatsScreen(
     onOpenChat: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val deletedChatsPrefs = remember(currentUserId) {
+        context.getSharedPreferences("queerup_deleted_chats_$currentUserId", android.content.Context.MODE_PRIVATE)
+    }
+    val deletedChatTimestamps = remember(currentUserId) {
+        mutableStateMapOf<String, Long>().apply {
+            deletedChatsPrefs.all.forEach { (k, v) -> if (v is Long) put(k, v) }
+        }
+    }
+    var chatToDelete by remember { mutableStateOf<Pair<String, String>?>(null) } // roomId, peerUid
+
     val rooms = (chatRoomsState as? UiState.Success)?.data ?: emptyList()
     val visibleRooms = rooms.mapNotNull { room ->
         val peerUid = room.participants.firstOrNull { it != currentUserId } ?: return@mapNotNull null
         if (peerUid in hiddenUserIds) return@mapNotNull null
+        val deletedAt = deletedChatTimestamps[room.id] ?: 0L
+        val lastUpdatedMs = room.lastUpdated?.toDate()?.time ?: 0L
+        if (deletedAt > 0L && lastUpdatedMs <= deletedAt) return@mapNotNull null
         room to profilesByUid[peerUid]
     }
 
@@ -86,10 +110,14 @@ fun ChatsScreen(
                     room.lastMessage
                 }
 
+                @OptIn(ExperimentalFoundationApi::class)
                 BeetrootCard(
-                    onClick = { onOpenChat(peerUid) },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .combinedClickable(
+                            onClick = { onOpenChat(peerUid) },
+                            onLongClick = { chatToDelete = room.id to peerUid }
+                        )
                         .testTag("chat_row_$peerUid")
                 ) {
                     Row(
@@ -139,5 +167,34 @@ fun ChatsScreen(
                 }
             }
         }
+    }
+
+    if (chatToDelete != null) {
+        val (roomId, peerUid) = chatToDelete!!
+        val peerName = profilesByUid[peerUid]?.displayName ?: "this user"
+        AlertDialog(
+            onDismissRequest = { chatToDelete = null },
+            title = { Text("Delete Chat") },
+            text = { Text("Remove chat with $peerName from your chats list?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val now = System.currentTimeMillis()
+                        deletedChatTimestamps[roomId] = now
+                        deletedChatsPrefs.edit().putLong(roomId, now).apply()
+                        context.getSharedPreferences("queerup_chat_cache_${currentUserId}_$peerUid", android.content.Context.MODE_PRIVATE)
+                            .edit().clear().apply()
+                        chatToDelete = null
+                    }
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { chatToDelete = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

@@ -139,9 +139,9 @@ fun VideoCallScreen(
         onExitCall()
     }
 
-    // Join LiveKit room once accepted (or immediately for receiver)
-    LaunchedEffect(callId, isConnected) {
-        if (!isConnected || isRoomJoined) return@LaunchedEffect
+    // Join LiveKit room immediately for low-latency connection
+    LaunchedEffect(callId) {
+        if (isRoomJoined) return@LaunchedEffect
         val creds = fetchLiveKitToken(roomName = callId, identity = currentUserId)
         if (creds == null) {
             callError = "Could not fetch LiveKit token. Check Vercel deployment."
@@ -175,6 +175,14 @@ fun VideoCallScreen(
             val camTrack = room.localParticipant.getTrackPublication(io.livekit.android.room.track.Track.Source.CAMERA)?.track as? VideoTrack
             localVideoTrack = camTrack
             localRenderer?.let { r -> camTrack?.addRenderer(r) }
+            // Check if remote participant already published video before we subscribed
+            room.remoteParticipants.values.forEach { rp ->
+                val existingRemote = rp.getTrackPublication(io.livekit.android.room.track.Track.Source.CAMERA)?.track as? VideoTrack
+                if (existingRemote != null) {
+                    remoteVideoTrack = existingRemote
+                    remoteRenderer?.let { existingRemote.addRenderer(it) }
+                }
+            }
             isRoomJoined = true
         } catch (e: Exception) {
             callError = e.localizedMessage ?: "Failed to connect to LiveKit."

@@ -148,17 +148,12 @@ fun ChatScreen(
     var isTenSecTimerOn by remember { mutableStateOf(false) }
     var viewingAlbumPhotos by remember { mutableStateOf<List<String>?>(null) }
 
-    // Block screenshots & screen recording while viewing Secret Album or 10s disappearing photo
-    val protectScreen = viewingAlbumPhotos != null || previewIsTimer10s
-    androidx.compose.runtime.DisposableEffect(protectScreen) {
+    // Block screenshots & screen recording across the entire ChatScreen (all sent photos & albums)
+    androidx.compose.runtime.DisposableEffect(Unit) {
         val window = context.findActivity()?.window
-        if (protectScreen && window != null) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose {
-            if (protectScreen) {
-                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
     val selectedQuickImages = remember { androidx.compose.runtime.mutableStateListOf<String>() }
@@ -249,10 +244,61 @@ fun ChatScreen(
         }
     }
 
-    val allRawMessages = ((messagesState as? UiState.Success)?.data ?: emptyList())
+    val chatCachePrefs = remember(currentUserId, peerUid) {
+        context.getSharedPreferences("queerup_chat_cache_${currentUserId}_$peerUid", android.content.Context.MODE_PRIVATE)
+    }
+    val cachedMessages = remember(currentUserId, peerUid) {
+        val list = mutableListOf<ChatMessage>()
+        val rawJson = chatCachePrefs.getString("msgs_json", null)
+        if (!rawJson.isNullOrBlank()) {
+            try {
+                val arr = org.json.JSONArray(rawJson)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val sec = obj.optLong("sec", 0L)
+                    list.add(
+                        ChatMessage(
+                            id = obj.optString("id", ""),
+                            senderUid = obj.optString("senderUid", ""),
+                            recipientUid = obj.optString("recipientUid", ""),
+                            msgType = obj.optString("msgType", "text"),
+                            text = obj.optString("text", ""),
+                            locationDetail = obj.optString("locationDetail", "").ifBlank { null },
+                            createdAt = if (sec > 0L) com.google.firebase.Timestamp(sec, 0) else null
+                        )
+                    )
+                }
+            } catch (_: Exception) {}
+        }
+        list
+    }
+    val allRawMessages = ((messagesState as? UiState.Success)?.data ?: cachedMessages)
         .filter { it.id !in deletedForMeIds }
     val messageList = remember(allRawMessages) {
         allRawMessages.filterNot { it.imageData?.startsWith("WEBRTC_") == true }
+    }
+    LaunchedEffect(messagesState) {
+        if (messagesState is UiState.Success) {
+            try {
+                val arr = org.json.JSONArray()
+                messagesState.data.takeLast(100).forEach { m ->
+                    if (m.imageData?.startsWith("WEBRTC_") != true) {
+                        arr.put(
+                            org.json.JSONObject().apply {
+                                put("id", m.id)
+                                put("senderUid", m.senderUid)
+                                put("recipientUid", m.recipientUid)
+                                put("msgType", m.msgType)
+                                put("text", m.text)
+                                put("locationDetail", m.locationDetail ?: "")
+                                put("sec", m.createdAt?.seconds ?: 0L)
+                            }
+                        )
+                    }
+                }
+                chatCachePrefs.edit().putString("msgs_json", arr.toString()).apply()
+            } catch (_: Exception) {}
+        }
     }
     LaunchedEffect(messageList.size) {
         if (messageList.isNotEmpty()) {
@@ -293,8 +339,8 @@ fun ChatScreen(
                 if (!m.text.startsWith("CALL_INVITE|")) return@lastOrNull false
                 val parts = m.text.split("|")
                 val cId = parts.getOrNull(1) ?: return@lastOrNull false
-                val ts = m.createdAt?.toDate()?.time ?: parts.getOrNull(3)?.toLongOrNull() ?: 0L
-                val isRecent = ts > 0L && kotlin.math.abs(System.currentTimeMillis() - ts) <= 120_000L
+                val ts = parts.getOrNull(3)?.toLongOrNull() ?: m.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                val isRecent = kotlin.math.abs(System.currentTimeMillis() - ts) <= 300_000L
                 isRecent && cId !in endedIds && cId !in dismissedCallIds
             }
             if (latestCallMsg != null) {
@@ -545,8 +591,10 @@ fun ChatScreen(
                                     if (granted) {
                                         showAttachPanel = false
                                         val newCallId = "${currentUserId}_${System.currentTimeMillis()}"
+                                        activeCallId = newCallId
+                                        isCallConnected = false
+                                        isOutgoingCall = true
                                         onSendText("CALL_INVITE|$newCallId|${peerProfile?.displayName ?: "Member"}|${System.currentTimeMillis()}")
-                                        onStartVideoCall(newCallId, true)
                                     }
                                 }
 
@@ -703,14 +751,14 @@ fun ChatScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when (messagesState) {
-                is UiState.Loading -> {
+            when {
+                messagesState is UiState.Loading && messageList.isEmpty() -> {
                     CircularProgressIndicator(
                         modifier = Modifier.align(Alignment.Center),
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                is UiState.Error -> {
+                messagesState is UiState.Error && messageList.isEmpty() -> {
                     Text(
                         text = messagesState.message,
                         color = MaterialTheme.colorScheme.error,
@@ -719,7 +767,7 @@ fun ChatScreen(
                             .padding(24.dp)
                     )
                 }
-                is UiState.Success -> {
+                else -> {
                     if (messageList.isEmpty()) {
                         Column(
                             modifier = Modifier
@@ -788,79 +836,41 @@ fun ChatScreen(
         }
     }
 
-    if (incomingCallId != null) {
-        val currentId = incomingCallId!!
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text("Incoming Video Call") },
-            text = {
-                Text("${peerProfile?.displayName ?: "Member"} is calling you...")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        dismissedCallIds.add(currentId)
-                        onSendText("CALL_ACCEPT|$currentId")
-                        incomingCallId = null
-                        onStartVideoCall(currentId, false)
-                    }
-                ) {
-                    Text("Accept", color = Color(0xFF2E7D32))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        dismissedCallIds.add(currentId)
-                        onSendText("CALL_REJECT|$currentId")
-                        incomingCallId = null
-                    }
-                ) {
-                    Text("Reject", color = MaterialTheme.colorScheme.error)
-                }
-            }
-        )
-    }
-
-    if (false && (incomingCallId != null || activeCallId != null)) {
+    if (incomingCallId != null || activeCallId != null) {
         val currentId = incomingCallId ?: activeCallId!!
         val isIncomingRinging = incomingCallId != null && !isCallConnected
         val isCaller = isOutgoingCall
         var callSeconds by remember(currentId, isCallConnected) { androidx.compose.runtime.mutableIntStateOf(0) }
-        val rtcManager = remember(currentId, isCallConnected) {
-            if (isCallConnected) {
-                com.example.call.WebRtcVideoCallManager(
-                    context = context,
-                    callId = currentId,
-                    onSendSignal = { signal -> onSendPhotoBase64(signal) }
-                )
-            } else null
+        val rtcManager = remember(currentId) {
+            com.example.call.WebRtcVideoCallManager(
+                context = context,
+                callId = currentId,
+                onSendSignal = { signal -> onSendPhotoBase64(signal) }
+            )
         }
         val processedSignalIds = remember(currentId) { androidx.compose.runtime.mutableStateListOf<String>() }
 
         androidx.compose.runtime.DisposableEffect(rtcManager) {
             onDispose {
-                rtcManager?.release()
+                rtcManager.release()
             }
         }
 
         LaunchedEffect(rtcManager, isCaller) {
-            if (rtcManager != null && isCaller) {
-                kotlinx.coroutines.delay(500L)
+            if (isCaller) {
                 rtcManager.createAndSendOffer()
             }
         }
 
         LaunchedEffect(rtcManager, isMicMuted) {
-            rtcManager?.setMuted(isMicMuted)
+            rtcManager.setMuted(isMicMuted)
         }
 
         LaunchedEffect(rtcManager, isCameraOff) {
-            rtcManager?.setCameraEnabled(!isCameraOff)
+            rtcManager.setCameraEnabled(!isCameraOff)
         }
 
         LaunchedEffect(allRawMessages, rtcManager) {
-            if (rtcManager == null) return@LaunchedEffect
             allRawMessages.forEach { m ->
                 val isMineMsg = m.senderUid.trim().equals(currentUserId.trim(), ignoreCase = true)
                 val sig = m.imageData ?: return@forEach
@@ -1184,6 +1194,10 @@ fun ChatScreen(
             onDismissRequest = { viewingAlbumPhotos = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            val dialogWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            androidx.compose.runtime.SideEffect {
+                dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
             Surface(
                 color = MaterialTheme.colorScheme.background,
                 modifier = Modifier.fillMaxSize()
@@ -1385,6 +1399,10 @@ fun ChatScreen(
             },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            val dialogWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            androidx.compose.runtime.SideEffect {
+                dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1549,12 +1567,45 @@ private fun ChatMessageBubble(
                             }
                         } else {
                             val isTimer10s = message.imageData?.startsWith("TIMER10S:") == true
-                            val cleanBase64 = message.imageData?.removePrefix("TIMER10S:")
-                            val bitmap = remember(cleanBase64) {
-                                ImageUtils.decodeBase64ToImageBitmap(cleanBase64)
-                            }
-                            if (bitmap != null) {
-                                Box {
+                            if (isTimer10s) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isMine) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { message.imageData?.let(onImageClick) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Lock,
+                                            contentDescription = null,
+                                            tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "⏱ 10s Secret Photo",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = textColor
+                                            )
+                                            Text(
+                                                text = if (isMine) "Sent • 10s auto-delete" else "Tap to view (10s)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = textColor.copy(alpha = 0.78f)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                val cleanBase64 = message.imageData?.removePrefix("TIMER10S:")
+                                val bitmap = remember(cleanBase64) {
+                                    ImageUtils.decodeBase64ToImageBitmap(cleanBase64)
+                                }
+                                if (bitmap != null) {
                                     Image(
                                         bitmap = bitmap,
                                         contentDescription = "Shared photo",
@@ -1565,29 +1616,13 @@ private fun ChatMessageBubble(
                                             .clip(RoundedCornerShape(12.dp))
                                             .clickable { message.imageData?.let(onImageClick) }
                                     )
-                                    if (isTimer10s) {
-                                        Surface(
-                                            shape = RoundedCornerShape(99.dp),
-                                            color = Color.Black.copy(alpha = 0.7f),
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "⏱ 10s",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
-                                    }
+                                } else {
+                                    Text(
+                                        text = message.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = textColor
+                                    )
                                 }
-                            } else {
-                                Text(
-                                    text = message.text,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = textColor
-                                )
                             }
                         }
                     }

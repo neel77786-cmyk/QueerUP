@@ -126,6 +126,7 @@ fun ProfileOnboardingScreen(
     var activePolicyTab by remember { mutableStateOf<PolicyTab?>(null) }
 
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var avatarWarning by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -133,9 +134,15 @@ fun ProfileOnboardingScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
+                avatarWarning = null
                 val encoded = ImageUtils.encodeUriToBase64Jpeg(context, uri, maxDimension = 360, quality = 70)
                 if (encoded != null) {
-                    avatarBase64 = encoded
+                    val (isSafe, reason) = com.example.auth.VercelOtpService.checkProfileAvatar(encoded)
+                    if (isSafe) {
+                        avatarBase64 = encoded
+                    } else {
+                        avatarWarning = reason ?: "⚠ Nude or explicit photos are not allowed. Please upload another photo."
+                    }
                 } else {
                     errorMsg = "Could not load selected photo."
                 }
@@ -208,6 +215,15 @@ fun ProfileOnboardingScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(if (avatarBase64 == null) "Add Photo" else "Change Photo")
+                        }
+                        if (avatarWarning != null) {
+                            Text(
+                                text = avatarWarning!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
                         }
                     }
                 }

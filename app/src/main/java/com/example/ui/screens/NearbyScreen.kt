@@ -95,11 +95,38 @@ fun NearbyScreen(
     onProfileClick: (QueerUpViewModel.NearbyItem) -> Unit,
     myProfile: DiscoveryProfile? = null,
     onMyProfileClick: () -> Unit = {},
+    selectedRoleFilter: String = "All",
+    selectedStatusFilter: String = "All",
     columns: Int = 3,
     modifier: Modifier = Modifier
 ) {
-    var showAgeMenu by remember { mutableStateOf(false) }
-    var showDistanceMenu by remember { mutableStateOf(false) }
+    var selectedRoleFilter by remember { mutableStateOf("All") }
+    var selectedStatusFilter by remember { mutableStateOf("All") }
+    var showRoleMenu by remember { mutableStateOf(false) }
+    var showStatusMenu by remember { mutableStateOf(false) }
+
+    val displayedItems = remember(nearbyState, selectedRoleFilter, selectedStatusFilter) {
+        if (nearbyState is UiState.Success) {
+            nearbyState.data.filter { item ->
+                val role = item.profile.playRole.trim()
+                val matchesRole = when (selectedRoleFilter) {
+                    "All" -> true
+                    "Top" -> role.equals("Top", ignoreCase = true) || role.equals("Vers Top", ignoreCase = true)
+                    "Bottom" -> role.equals("Bottom", ignoreCase = true) || role.equals("Vers Bottom", ignoreCase = true)
+                    "Vers" -> role.contains("Vers", ignoreCase = true)
+                    else -> true
+                }
+                val matchesStatus = when (selectedStatusFilter) {
+                    "Online" -> item.profile.online
+                    "Offline" -> !item.profile.online
+                    else -> true
+                }
+                matchesRole && matchesStatus
+            }
+        } else {
+            emptyList()
+        }
+    }
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
@@ -252,7 +279,7 @@ fun NearbyScreen(
                 }
             }
             is UiState.Success -> {
-                if (nearbyState.data.isEmpty()) {
+                if (displayedItems.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         EmptyStateCard(
                             icon = Icons.Default.PeopleOutline,
@@ -264,7 +291,7 @@ fun NearbyScreen(
                     }
                 } else {
                     items(
-                        items = nearbyState.data,
+                        items = displayedItems,
                         key = { it.profile.userId }
                     ) { item ->
                         NearbyProfileCard(
@@ -296,7 +323,7 @@ private fun NearbyProfileCard(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(0.92f)
+            .aspectRatio(1f)
             .testTag("profile_card_${profile.userId}")
     ) {
         Box(

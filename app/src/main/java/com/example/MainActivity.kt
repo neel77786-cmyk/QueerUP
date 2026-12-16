@@ -458,6 +458,8 @@ private fun AuthenticatedQueerUpApp(
             val navBackStackEntry by navController.currentBackStackEntryAsState()
             val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_NEARBY
             var showMyProfileEditor by remember { mutableStateOf(false) }
+            var selectedRoleFilter by remember { mutableStateOf("All") }
+            var selectedStatusFilter by remember { mutableStateOf("All") }
 
             val allProfilesList = (allProfilesState as? UiState.Success)?.data ?: emptyList()
             val profilesByUid = remember(allProfilesList) {
@@ -466,12 +468,25 @@ private fun AuthenticatedQueerUpApp(
             val sentTapUids = remember(sentTapsState) {
                 (sentTapsState as? UiState.Success)?.data?.map { it.toUid }?.toSet() ?: emptySet()
             }
-            val incomingTapCount = remember(incomingTapsState, hiddenIds) {
-                (incomingTapsState as? UiState.Success)?.data
-                    ?.count { it.fromUid !in hiddenIds } ?: 0
-            }
             val readChatsPrefs = remember(viewModel.currentUserId) {
                 context.getSharedPreferences("queerup_read_chats_${viewModel.currentUserId}", android.content.Context.MODE_PRIVATE)
+            }
+            var lastTapsSeenAt by remember(viewModel.currentUserId) {
+                androidx.compose.runtime.mutableLongStateOf(readChatsPrefs.getLong("__taps_last_seen__", 0L))
+            }
+            LaunchedEffect(currentRoute, incomingTapsState) {
+                if (currentRoute == ROUTE_TAPS) {
+                    val now = System.currentTimeMillis()
+                    lastTapsSeenAt = now
+                    readChatsPrefs.edit().putLong("__taps_last_seen__", now).apply()
+                }
+            }
+            val incomingTapCount = remember(incomingTapsState, hiddenIds, lastTapsSeenAt) {
+                (incomingTapsState as? UiState.Success)?.data
+                    ?.count { tap ->
+                        tap.fromUid !in hiddenIds &&
+                            (tap.createdAt?.toDate()?.time ?: 0L) > lastTapsSeenAt
+                    } ?: 0
             }
             val readChatTimestamps = remember(viewModel.currentUserId) {
                 androidx.compose.runtime.mutableStateMapOf<String, Long>().apply {
@@ -535,8 +550,10 @@ private fun AuthenticatedQueerUpApp(
                                 myAvatarBase64 = myProfile.avatarBase64,
                                 myInitials = myProfile.initials,
                                 myGradientIndex = myProfile.gradientIndex.toInt(),
-                                onlineOnly = onlineOnly,
-                                onToggleOnlineOnly = viewModel::toggleOnlineOnly,
+                                selectedRoleFilter = selectedRoleFilter,
+                                onRoleFilterChange = { selectedRoleFilter = it },
+                                selectedStatusFilter = selectedStatusFilter,
+                                onStatusFilterChange = { selectedStatusFilter = it },
                                 onOpenMyProfile = { viewModel.selectProfile(myProfile.userId) },
                                 onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
@@ -681,13 +698,19 @@ private fun AuthenticatedQueerUpApp(
                                         onSearchChange = viewModel::setSearchQuery,
                                         onAgeFilterChange = viewModel::setAgeFilter,
                                         onDistanceFilterChange = viewModel::setDistanceFilter,
-                                        onResetFilters = viewModel::resetFilters,
+                                        onResetFilters = {
+                                            selectedRoleFilter = "All"
+                                            selectedStatusFilter = "All"
+                                            viewModel.resetFilters()
+                                        },
                                         onRequestLocation = {
                                             locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                                         },
                                         onProfileClick = { item ->
                                             viewModel.selectProfile(item.profile.userId)
                                         },
+                                        selectedRoleFilter = selectedRoleFilter,
+                                        selectedStatusFilter = selectedStatusFilter,
                                         columns = gridColumns
                                     )
                                 }
@@ -892,7 +915,7 @@ private fun AuthenticatedQueerUpApp(
                         globalIncomingCall = null
                     }
                 }
-                if (false && globalIncomingCall == null && currentRoute?.startsWith("chat/") != true) {
+                if (globalIncomingCall == null && currentRoute?.startsWith("chat/") != true && currentRoute?.startsWith("video_call/") != true) {
                     val inviteRoom = rooms.firstOrNull { r ->
                         r.lastSenderUid != viewModel.currentUserId &&
                             r.lastMessage.startsWith("CALL_INVITE|") &&
@@ -978,7 +1001,7 @@ private fun AuthenticatedQueerUpApp(
                                             dismissedGlobalCalls.add(cId)
                                             viewModel.sendTextMessage(peerUid, "CALL_ACCEPT|$cId")
                                             globalIncomingCall = null
-                                            navController.navigate("$ROUTE_CHAT_PREFIX/$peerUid")
+                                            navController.navigate(videoCallRoute(peerUid, cId, false))
                                         },
                                         colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFF2E7D32)),
                                         modifier = Modifier.size(64.dp)
@@ -1066,8 +1089,10 @@ private fun QueerUpTopBar(
     myAvatarBase64: String? = null,
     myInitials: String = "QU",
     myGradientIndex: Int = 0,
-    onlineOnly: Boolean,
-    onToggleOnlineOnly: () -> Unit,
+    selectedRoleFilter: String = "All",
+    onRoleFilterChange: (String) -> Unit = {},
+    selectedStatusFilter: String = "All",
+    onStatusFilterChange: (String) -> Unit = {},
     onOpenMyProfile: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -1119,23 +1144,73 @@ private fun QueerUpTopBar(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                FilterChip(
-                    selected = onlineOnly,
-                    onClick = onToggleOnlineOnly,
-                    label = {
-                        Text(
-                            text = if (onlineOnly) "Online" else "All",
-                            maxLines = 1
+                var showRoleMenu by remember { mutableStateOf(false) }
+                var showStatusMenu by remember { mutableStateOf(false) }
+
+                Box {
+                    FilterChip(
+                        selected = selectedRoleFilter != "All",
+                        onClick = { showRoleMenu = true },
+                        label = {
+                            Text(
+                                text = if (selectedRoleFilter == "All") "Role" else selectedRoleFilter,
+                                maxLines = 1
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = Color.White
                         )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = Color.White
-                    ),
-                    modifier = Modifier.testTag("online_only_chip")
-                )
+                    )
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = showRoleMenu,
+                        onDismissRequest = { showRoleMenu = false }
+                    ) {
+                        listOf("All", "Top", "Bottom", "Vers").forEach { option ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(option) },
+                                onClick = {
+                                    onRoleFilterChange(option)
+                                    showRoleMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Box {
+                    FilterChip(
+                        selected = selectedStatusFilter != "All",
+                        onClick = { showStatusMenu = true },
+                        label = {
+                            Text(
+                                text = selectedStatusFilter,
+                                maxLines = 1
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = Color.White
+                        ),
+                        modifier = Modifier.testTag("online_only_chip")
+                    )
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = showStatusMenu,
+                        onDismissRequest = { showStatusMenu = false }
+                    ) {
+                        listOf("All", "Online", "Offline").forEach { option ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(option) },
+                                onClick = {
+                                    onStatusFilterChange(option)
+                                    showStatusMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
 
                 IconButton(
                     onClick = onOpenSettings,

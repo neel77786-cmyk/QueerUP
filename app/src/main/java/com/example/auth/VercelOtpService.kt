@@ -153,4 +153,38 @@ object VercelOtpService {
             VerifyOtpResult(success = false, message = e.localizedMessage ?: "Network request failed", error = e.localizedMessage)
         }
     }
+
+    suspend fun checkProfileAvatar(
+        imageBase64: String,
+        baseUrl: String = DEFAULT_BASE_URL
+    ): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
+        try {
+            val cleanUrl = baseUrl.trimEnd('/') + "/api/check-avatar"
+            val url = URL(cleanUrl)
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10000
+                readTimeout = 15000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+            }
+            val payload = JSONObject().apply {
+                put("imageBase64", imageBase64)
+            }.toString()
+            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+
+            if (connection.responseCode in 200..299) {
+                val resp = connection.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(resp)
+                val safe = json.optBoolean("safe", true)
+                val reason = if (safe) null else json.optString("reason", "Nude or explicit photos are not allowed. Please upload another photo.")
+                safe to reason
+            } else {
+                true to null
+            }
+        } catch (_: Exception) {
+            true to null
+        }
+    }
 }

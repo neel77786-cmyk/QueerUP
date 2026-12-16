@@ -112,15 +112,22 @@ fun SettingsScreen(
     var showAgeMenu by remember { mutableStateOf(false) }
     var showDistanceMenu by remember { mutableStateOf(false) }
     var showProfileInfoDialog by remember { mutableStateOf(false) }
+    var avatarWarning by remember { mutableStateOf<String?>(null) }
 
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             scope.launch {
+                avatarWarning = null
                 val encoded = ImageUtils.encodeUriToBase64Jpeg(context, uri, maxDimension = 512, quality = 75)
                 if (encoded != null) {
-                    onUpdateAvatar(encoded)
+                    val (isSafe, reason) = com.example.auth.VercelOtpService.checkProfileAvatar(encoded)
+                    if (isSafe) {
+                        onUpdateAvatar(encoded)
+                    } else {
+                        avatarWarning = reason ?: "⚠ Nude or explicit photos are not allowed. Please upload another photo."
+                    }
                 }
             }
         }
@@ -215,6 +222,21 @@ fun SettingsScreen(
                     ) {
                         Text(if (currentAvatarBase64.isNullOrBlank()) "Upload" else "Change")
                     }
+                }
+            }
+
+            if (avatarWarning != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = avatarWarning!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(12.dp)
+                    )
                 }
             }
 

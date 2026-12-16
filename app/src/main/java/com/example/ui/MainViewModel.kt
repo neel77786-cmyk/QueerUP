@@ -85,7 +85,19 @@ class QueerUpViewModel(
             } else {
                 val chatId = getChatRoomId(currentUserId, peerId)
                 repository.observeChatMessages(chatId, currentUserId)
-                    .map<List<ChatMessage>, UiState<List<ChatMessage>>> { UiState.Success(it) }
+                    .map<List<ChatMessage>, UiState<List<ChatMessage>>> { msgs ->
+                        if (msgs.size > 100) {
+                            val toDelete = msgs.take(msgs.size - 100)
+                            viewModelScope.launch {
+                                toDelete.forEach { oldMsg ->
+                                    if (oldMsg.id.isNotBlank()) {
+                                        repository.hardDeleteMessage(chatId, oldMsg.id)
+                                    }
+                                }
+                            }
+                        }
+                        UiState.Success(msgs.takeLast(100))
+                    }
                     .catch { error ->
                         val firestoreError = generateSequence(error) { it.cause }
                             .filterIsInstance<FirebaseFirestoreException>()
@@ -196,7 +208,14 @@ class QueerUpViewModel(
                             if (peerUid != null && _activeChatPeerId.value != peerUid) {
                                 val peerName = (allProfilesState.value as? UiState.Success)
                                     ?.data?.firstOrNull { it.userId == peerUid }?.displayName ?: "Member"
-                                showNotification("Message from $peerName", updatedRoom.lastMessage)
+                                val body = when {
+                                    updatedRoom.lastMessage.startsWith("CALL_INVITE|") -> "📹 Incoming Video Call"
+                                    updatedRoom.lastMessage.startsWith("CALL_") -> null
+                                    else -> updatedRoom.lastMessage
+                                }
+                                if (body != null) {
+                                    showNotification("Message from $peerName", body)
+                                }
                             }
                         }
                     }
@@ -270,7 +289,7 @@ class QueerUpViewModel(
                         val matchesDist = maxM == null || item.distanceMeters <= maxM
                         matchesOnline && matchesQuery && matchesAge && matchesDist
                     }
-                    .sortedWith(compareByDescending<NearbyItem> { it.profile.online }.thenBy { it.distanceMeters })
+                    .sortedBy { it.distanceMeters }
 
                 UiState.Success(filtered)
             }
@@ -378,6 +397,14 @@ class QueerUpViewModel(
         onComplete: (Boolean) -> Unit = {}
     ) {
         viewModelScope.launch {
+            if (!avatarBase64.isNullOrBlank()) {
+                val (isSafe, reason) = com.example.auth.VercelOtpService.checkProfileAvatar(avatarBase64)
+                if (!isSafe) {
+                    _actionError.value = reason ?: "Nude or explicit photos are not allowed. Please upload another photo."
+                    onComplete(false)
+                    return@launch
+                }
+            }
             val result = repository.saveProfile(
                 displayName = displayName,
                 age = age,
@@ -435,6 +462,11 @@ class QueerUpViewModel(
     fun updateProfileAvatar(avatarBase64: String) {
         val current = myProfileState.value.let { (it as? UiState.Success)?.data } ?: return
         viewModelScope.launch {
+            val (isSafe, reason) = com.example.auth.VercelOtpService.checkProfileAvatar(avatarBase64)
+            if (!isSafe) {
+                _actionError.value = reason ?: "Nude or explicit photos are not allowed. Please upload another photo."
+                return@launch
+            }
             repository.saveProfile(
                 displayName = current.displayName,
                 age = current.age.toInt(),

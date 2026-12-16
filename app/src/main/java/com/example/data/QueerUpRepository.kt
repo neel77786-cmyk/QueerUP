@@ -667,6 +667,15 @@ class QueerUpRepository(
         }
     }
 
+    suspend fun hardDeleteMessage(chatId: String, messageId: String) {
+        try {
+            db.collection("chats").document(chatId)
+                .collection("messages").document(messageId)
+                .delete()
+                .await()
+        } catch (_: Exception) {}
+    }
+
     suspend fun deleteMessageForEveryone(recipientUid: String, messageId: String): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Must be signed in"))
@@ -722,7 +731,7 @@ class QueerUpRepository(
             }
 
             val existingCreatedAt = try {
-                val snap = chatRef.get().await()
+                val snap = chatRef.get(com.google.firebase.firestore.Source.CACHE).await()
                 if (snap.exists()) snap.getTimestamp("createdAt") else null
             } catch (_: Exception) {
                 null
