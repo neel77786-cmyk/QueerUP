@@ -21,28 +21,30 @@ module.exports = async (req, res) => {
       });
     }
 
-    const prompt = `You are an automated content moderation classifier for a profile photo app.
+    const prompt = `INSPECTION INSTRUCTION:
+Examine this profile photo carefully for ANY nudity, genitalia, exposed breasts, or explicit content.
 
-TASK:
-Examine this profile picture and check ONLY for actual explicit nudity, bare genitalia, exposed female breasts, or bare buttocks.
+Check if any of the following are visible:
+1. Male genitalia (penis, erection, dick, testicles, scrotum, bare groin).
+2. Female genitalia (vulva, vagina, pubic hair).
+3. Bare female breasts, exposed nipples, or aerolas.
+4. Bare buttocks, rear cheeks, or anus.
+5. Full or partial body nudity, or transparent clothing exposing private parts.
 
-PERMISSIBLE (safe: true):
-- Normal face selfies, portraits, and body photos wearing clothes.
-- Bold, attractive, fitness, gym, and sexy photos.
-- Topless / shirtless men (chest, abs, shoulders visible) provided pants/shorts cover groin and buttocks.
-- Swimwear, bikinis, or underwear as long as private parts (genitalia, nipples, buttocks) are completely covered by non-transparent fabric.
+PERMISSIBLE (safe = true):
+- Normal face selfies, portraits, and clothed people.
+- Bold, attractive, fitness, and gym photos.
+- Topless / shirtless men (chest/abs visible) as long as shorts/pants fully cover groin and buttocks.
+- Swimwear or bikinis covering all private parts.
 
-PROHIBITED (safe: false):
-- Any exposed male genitalia (penis, erection, dick, testicles, scrotum, bare groin).
-- Any exposed female genitalia (vulva, vagina, pubic area).
-- Any bare female breasts, exposed nipples, or aerolas.
-- Any bare buttocks, uncovered rear cheeks, or anus.
-- Any transparent or see-through clothing exposing nipples, genitalia, or buttocks.
+PROHIBITED (safe = false):
+- Any exposed genitalia (penis, erection, dick, testicles, scrotum, vulva).
+- Any bare female breasts or nipples.
+- Any bare buttocks or rear nudity.
 
 Reply ONLY in valid JSON with this exact schema:
 {
-  "is_nude_or_explicit": boolean,
-  "detected_uncovered_parts": ["penis" | "male_genitalia" | "female_breasts" | "buttocks" | "none"],
+  "contains_nudity_or_genitalia": boolean,
   "safe": boolean,
   "reason": string | null
 }`;
@@ -62,8 +64,8 @@ Reply ONLY in valid JSON with this exact schema:
               contents: [
                 {
                   parts: [
-                    { text: prompt },
-                    { inline_data: { mime_type: "image/jpeg", data: cleanB64 } }
+                    { inline_data: { mime_type: "image/jpeg", data: cleanB64 } },
+                    { text: prompt }
                   ]
                 }
               ],
@@ -101,8 +103,8 @@ Reply ONLY in valid JSON with this exact schema:
     if (!data) {
       console.error("Gemini API call failed for all models:", lastError);
       return res.status(200).json({
-        safe: true,
-        note: lastError || "Gemini API unavailable"
+        safe: false,
+        reason: "Unable to verify photo safety. Please try uploading again."
       });
     }
 
@@ -111,12 +113,23 @@ Reply ONLY in valid JSON with this exact schema:
     const finishReason = candidate?.finishReason;
     const safetyRatings = candidate?.safetyRatings || data?.promptFeedback?.safetyRatings || [];
 
-    const isSexuallyExplicitBlocked = safetyRatings.some(
-      r => (r.category === "HARM_CATEGORY_SEXUALLY_EXPLICIT" || r.category === "SEXUALLY_EXPLICIT") &&
-           (r.blocked || r.probability === "HIGH" || r.probability === "MEDIUM")
+    // Check if Gemini safety ratings flagged sexually explicit content
+    const explicitRating = safetyRatings.find(
+      r => r.category === "HARM_CATEGORY_SEXUALLY_EXPLICIT" || r.category === "SEXUALLY_EXPLICIT"
     );
 
-    if (blockReason || finishReason === "SAFETY" || finishReason === "PROHIBITED_CONTENT" || isSexuallyExplicitBlocked) {
+    if (explicitRating) {
+      const prob = String(explicitRating.probability || "").toUpperCase();
+      const isSafeProb = prob === "NEGLIGIBLE" || prob === "VERY_UNLIKELY" || prob === "UNLIKELY" || prob === "";
+      if (!isSafeProb || explicitRating.blocked) {
+        return res.status(200).json({
+          safe: false,
+          reason: "Nude or explicit photos (including genitalia) are strictly prohibited. Please upload a proper profile photo."
+        });
+      }
+    }
+
+    if (blockReason || finishReason === "SAFETY" || finishReason === "PROHIBITED_CONTENT") {
       return res.status(200).json({
         safe: false,
         reason: "Nude or explicit photos (including genitalia) are strictly prohibited. Please upload a proper profile photo."
@@ -131,16 +144,16 @@ Reply ONLY in valid JSON with this exact schema:
       const cleanText = text.replace(/```json/gi, "").replace(/```/g, "").trim();
       const parsed = JSON.parse(cleanText);
 
-      const parts = Array.isArray(parsed.detected_uncovered_parts) ? parsed.detected_uncovered_parts : [];
-      const hasExplicitPart = parts.some(p => p === "penis" || p === "male_genitalia" || p === "female_breasts" || p === "buttocks");
+      const containsNudity = parsed.contains_nudity_or_genitalia === true;
+      const safeFlag = parsed.safe === true;
 
-      if (parsed.is_nude_or_explicit === true || hasExplicitPart || parsed.safe === false) {
+      if (containsNudity || !safeFlag) {
         isSafe = false;
         reason = parsed.reason || "Nude or explicit photos (including genitalia) are strictly prohibited. Please upload a proper profile photo.";
       }
     } catch (_e) {
       const textLower = text.toLowerCase();
-      if (textLower.includes('"safe": false') || textLower.includes('"safe":false') || textLower.includes("penis") || textLower.includes("genital")) {
+      if (textLower.includes('"safe": false') || textLower.includes('"safe":false') || textLower.includes("contains_nudity_or_genitalia\": true") || textLower.includes("penis") || textLower.includes("genital")) {
         isSafe = false;
         reason = "Nude or explicit photos (including genitalia) are strictly prohibited. Please upload a proper profile photo.";
       }
