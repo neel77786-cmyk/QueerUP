@@ -12,6 +12,41 @@ module.exports = async (req, res) => {
       return res.status(400).json({ safe: false, reason: "Image is empty." });
     }
 
+    // 1. Sightengine Nudity 2.1 Check (if configured)
+    const seUser = (process.env.SIGHTENGINE_USER || "").trim();
+    const seSecret = (process.env.SIGHTENGINE_SECRET || "").trim();
+    if (seUser && seSecret) {
+      try {
+        const imgBuf = Buffer.from(cleanB64, "base64");
+        const form = new FormData();
+        form.append("media", new Blob([imgBuf], { type: "image/jpeg" }), "avatar.jpg");
+        form.append("models", "nudity-2.1");
+        form.append("api_user", seUser);
+        form.append("api_secret", seSecret);
+
+        const seResp = await fetch("https://api.sightengine.com/1.0/check.json", {
+          method: "POST",
+          body: form
+        });
+        if (seResp.ok) {
+          const seData = await seResp.json();
+          const nudity = seData?.nudity || {};
+          const isExplicit =
+            (nudity.sexual_activity || 0) >= 0.4 ||
+            (nudity.sexual_display || 0) >= 0.4 ||
+            (nudity.erotica || 0) >= 0.6;
+          return res.status(200).json({
+            safe: !isExplicit,
+            reason: isExplicit
+              ? "Nude or explicit photos are not allowed. Please upload another photo."
+              : null
+          });
+        }
+      } catch (_seErr) {
+        // Fall through to Gemini if Sightengine request fails
+      }
+    }
+
     const apiKey = (process.env.GEMINI_API_KEY || "").trim();
     if (!apiKey) {
       console.error("GEMINI_API_KEY not configured on Vercel environment");
