@@ -490,14 +490,28 @@ fun MyProfileEditorDialog(
     var avatarBase64 by remember(profile.userId) { mutableStateOf(profile.avatarBase64) }
     var copied by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var avatarWarning by remember { mutableStateOf<String?>(null) }
+    var isCheckingAvatar by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val encoded = ImageUtils.encodeUriToBase64Jpeg(context, uri, maxDimension = 360, quality = 70)
-                if (encoded != null) avatarBase64 = encoded
+                avatarWarning = null
+                isCheckingAvatar = true
+                val encoded = ImageUtils.encodeUriToBase64Jpeg(context, uri, maxDimension = 512, quality = 75)
+                if (encoded != null) {
+                    val (isSafe, reason) = com.example.auth.VercelOtpService.checkProfileAvatar(encoded)
+                    if (isSafe) {
+                        avatarBase64 = encoded
+                    } else {
+                        avatarWarning = reason ?: "⚠ Nude or explicit photos are not allowed. Please upload another photo."
+                    }
+                } else {
+                    errorMsg = "Could not load selected photo."
+                }
+                isCheckingAvatar = false
             }
         }
     }
@@ -664,8 +678,16 @@ fun MyProfileEditorDialog(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Update Photo")
+                        Text(if (isCheckingAvatar) "Checking..." else "Update Photo")
                     }
+                }
+                if (avatarWarning != null) {
+                    Text(
+                        text = avatarWarning!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
                 }
 
                 OutlinedTextField(

@@ -177,14 +177,15 @@ object VercelOtpService {
             if (connection.responseCode in 200..299) {
                 val resp = connection.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(resp)
-                val safe = json.optBoolean("safe", true)
-                val reason = if (safe) null else json.optString("reason", "Nude or explicit photos are not allowed. Please upload another photo.")
+                val safe = json.optBoolean("safe", false)
+                val reason = if (safe) null else json.optString("reason", "Nude or explicit photos (including genitalia) are strictly prohibited. Please upload a proper profile photo.")
                 safe to reason
             } else {
-                true to null
+                false to "Server safety verification failed (HTTP ${connection.responseCode}). Please try again."
             }
-        } catch (_: Exception) {
-            true to null
+        } catch (e: Exception) {
+            Log.e(TAG, "checkProfileAvatar error", e)
+            false to "Could not connect to photo verification server. Please check internet connection."
         }
     }
 }

@@ -138,7 +138,7 @@ fun ProfileOnboardingScreen(
             scope.launch {
                 avatarWarning = null
                 isCheckingAvatar = true
-                val encoded = ImageUtils.encodeUriToBase64Jpeg(context, uri, maxDimension = 360, quality = 70)
+                val encoded = ImageUtils.encodeUriToBase64Jpeg(context, uri, maxDimension = 512, quality = 75)
                 if (encoded != null) {
                     val (isSafe, reason) = com.example.auth.VercelOtpService.checkProfileAvatar(encoded)
                     if (isSafe) {
