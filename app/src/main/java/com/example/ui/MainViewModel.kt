@@ -475,6 +475,17 @@ class QueerUpViewModel(
         }
     }
 
+    fun clearTapsHistory(isViewTab: Boolean) {
+        viewModelScope.launch {
+            repository.clearTapsOrViews(isViewTab).onSuccess {
+                val label = if (isViewTab) "Viewed history cleared." else "Taps history cleared."
+                showNotification("History Cleared", label)
+            }.onFailure {
+                _actionError.value = it.localizedMessage ?: "Failed to clear history."
+            }
+        }
+    }
+
     fun hideProfile(targetUid: String) {
         val existingHidden = (userSettingsState.value as? UiState.Success)?.data?.hiddenUserIds ?: emptyList()
         if (targetUid in existingHidden) return

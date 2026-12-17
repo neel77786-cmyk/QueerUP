@@ -17,16 +17,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,10 +65,12 @@ fun TapsScreen(
     myLocation: LocationCoords?,
     unitSystem: UnitSystem,
     onProfileClick: (DiscoveryProfile) -> Unit,
+    onClearHistory: (isViewTab: Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val sentTaps = (sentTapsState as? UiState.Success)?.data ?: emptyList()
     val incomingTaps = (incomingTapsState as? UiState.Success)?.data ?: emptyList()
+    val clearedRecordIds = remember { mutableStateListOf<String>() }
 
     val receivedItems = incomingTaps
         .map { tap ->
@@ -73,12 +81,12 @@ fun TapsScreen(
             )
             tap to profile
         }
-        .filter { (_, profile) -> profile.userId !in hiddenUserIds }
+        .filter { (tap, profile) -> profile.userId !in hiddenUserIds && tap.fromUid !in clearedRecordIds }
         .distinctBy { (_, profile) -> profile.userId }
 
     val sentItems = sentTaps
         .mapNotNull { tap -> profilesByUid[tap.toUid]?.let { tap to it } }
-        .filter { (_, profile) -> profile.userId !in hiddenUserIds }
+        .filter { (tap, profile) -> profile.userId !in hiddenUserIds && tap.toUid !in clearedRecordIds }
         .distinctBy { (_, profile) -> profile.userId }
 
     val receivedTapItems = receivedItems.filter { (tap, _) -> !tap.fromName.endsWith("|VIEW") }
@@ -87,6 +95,7 @@ fun TapsScreen(
     val sentViewItems = sentItems.filter { (tap, _) -> tap.fromName.endsWith("|VIEW") }
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
         // Top Taps / Viewed switcher
@@ -143,6 +152,45 @@ fun TapsScreen(
         val activeReceived = if (selectedTab == 0) receivedTapItems else receivedViewItems
         val activeSent = if (selectedTab == 0) sentTapItems else sentViewItems
 
+        // Header Row with Clear Button
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (selectedTab == 0) "Taps Activity" else "Profile Views Activity",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (activeReceived.isNotEmpty() || activeSent.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = { showClearConfirmDialog = true },
+                    shape = RoundedCornerShape(99.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .testTag("clear_taps_history_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = "Clear History",
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Clear",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
+
         LazyColumn(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -169,7 +217,7 @@ fun TapsScreen(
                     item {
                         Text(
                             text = if (selectedTab == 0) "Taps Received (${activeReceived.size})" else "Viewed You (${activeReceived.size})",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.tertiary
                         )
                     }
@@ -193,7 +241,7 @@ fun TapsScreen(
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = if (selectedTab == 0) "Your Taps Sent (${activeSent.size})" else "Profiles You Viewed (${activeSent.size})",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -213,6 +261,34 @@ fun TapsScreen(
                 }
             }
         }
+    }
+
+    if (showClearConfirmDialog) {
+        val label = if (selectedTab == 0) "Taps" else "Viewed"
+        AlertDialog(
+            onDismissRequest = { showClearConfirmDialog = false },
+            title = { Text("Clear $label History?") },
+            text = { Text("Are you sure you want to clear your $label history?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val activeReceived = if (selectedTab == 0) receivedTapItems else receivedViewItems
+                        val activeSent = if (selectedTab == 0) sentTapItems else sentViewItems
+                        clearedRecordIds.addAll(activeReceived.map { it.second.userId })
+                        clearedRecordIds.addAll(activeSent.map { it.second.userId })
+                        onClearHistory(selectedTab == 1)
+                        showClearConfirmDialog = false
+                    }
+                ) {
+                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirmDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

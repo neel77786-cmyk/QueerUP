@@ -807,6 +807,9 @@ private fun AuthenticatedQueerUpApp(
                                         unitSystem = unitSystem,
                                         onProfileClick = { profile ->
                                             viewModel.selectProfile(profile.userId)
+                                        },
+                                        onClearHistory = { isViewTab ->
+                                            viewModel.clearTapsHistory(isViewTab)
                                         }
                                     )
                                 }

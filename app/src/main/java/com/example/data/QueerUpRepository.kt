@@ -660,6 +660,40 @@ class QueerUpRepository(
         } catch (_: Exception) {}
     }
 
+    suspend fun clearTapsOrViews(isViewTab: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        return try {
+            val sentSnap = db.collection("taps").whereEqualTo("fromUid", uid).get().await()
+            val incomingSnap = db.collection("taps").whereEqualTo("toUid", uid).get().await()
+            val allDocs = (sentSnap.documents + incomingSnap.documents).distinctBy { it.id }
+
+            var batch = db.batch()
+            var count = 0
+            for (doc in allDocs) {
+                val fromName = doc.getString("fromName") ?: ""
+                val isViewDoc = fromName.endsWith("|VIEW")
+                if (isViewDoc == isViewTab) {
+                    batch.delete(doc.reference)
+                    count++
+                    if (count % 400 == 0) {
+                        batch.commit().await()
+                        batch = db.batch()
+                    }
+                }
+            }
+            if (count % 400 != 0 && count > 0) {
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "taps")
+            Result.failure(e)
+        }
+    }
+
     // --- Direct Chat Atomic WriteBatch ---
 
     suspend fun saveQuickGallery(images: List<String>): Result<Unit> {
