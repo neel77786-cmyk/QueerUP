@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,17 +15,27 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -53,7 +65,14 @@ fun TapsScreen(
     val incomingTaps = (incomingTapsState as? UiState.Success)?.data ?: emptyList()
 
     val receivedItems = incomingTaps
-        .mapNotNull { tap -> profilesByUid[tap.fromUid]?.let { tap to it } }
+        .map { tap ->
+            val profile = profilesByUid[tap.fromUid] ?: DiscoveryProfile(
+                userId = tap.fromUid,
+                userIdTag = tap.fromUid.take(8),
+                displayName = tap.fromName.removeSuffix("|VIEW").trim().ifBlank { "Member" }
+            )
+            tap to profile
+        }
         .filter { (_, profile) -> profile.userId !in hiddenUserIds }
         .distinctBy { (_, profile) -> profile.userId }
 
@@ -62,58 +81,135 @@ fun TapsScreen(
         .filter { (_, profile) -> profile.userId !in hiddenUserIds }
         .distinctBy { (_, profile) -> profile.userId }
 
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = modifier.fillMaxSize()
-    ) {
-        if (receivedItems.isEmpty() && sentItems.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    icon = Icons.Default.FavoriteBorder,
-                    title = "No Taps Yet",
-                    subtitle = stringResource(R.string.empty_taps)
-                )
-            }
-        } else {
-            if (receivedItems.isNotEmpty()) {
-                item {
-                    Text(
-                        text = "Views & Taps (${receivedItems.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                }
-                items(receivedItems, key = { (_, profile) -> "in_${profile.userId}" }) { (tap, profile) ->
-                    val isViewOnly = tap.fromName.endsWith("|VIEW")
-                    TapRowCard(
-                        profile = profile,
-                        badgeText = if (isViewOnly) "👀 Viewed you just now" else "🔥 Tapped / Liked you",
-                        myLocation = myLocation,
-                        unitSystem = unitSystem,
-                        onClick = { onProfileClick(profile) }
-                    )
-                }
-            }
+    val receivedTapItems = receivedItems.filter { (tap, _) -> !tap.fromName.endsWith("|VIEW") }
+    val sentTapItems = sentItems.filter { (tap, _) -> !tap.fromName.endsWith("|VIEW") }
+    val receivedViewItems = receivedItems.filter { (tap, _) -> tap.fromName.endsWith("|VIEW") }
+    val sentViewItems = sentItems.filter { (tap, _) -> tap.fromName.endsWith("|VIEW") }
 
-            if (sentItems.isNotEmpty()) {
-                item {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Your Views & Taps (${sentItems.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Top Taps / Viewed switcher
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            listOf(
+                Triple(0, "Taps (${receivedTapItems.size})", Icons.Default.Favorite),
+                Triple(1, "Viewed (${receivedViewItems.size})", Icons.Default.Visibility)
+            ).forEach { (tabIndex, label, icon) ->
+                val isSelected = selectedTab == tabIndex
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { selectedTab = tabIndex }
+                        .testTag(if (tabIndex == 0) "taps_tab_taps" else "taps_tab_viewed")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp, horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                items(sentItems, key = { (_, profile) -> "out_${profile.userId}" }) { (tap, profile) ->
-                    val isViewOnly = tap.fromName.endsWith("|VIEW")
-                    TapRowCard(
-                        profile = profile,
-                        badgeText = if (isViewOnly) "👀 You viewed" else "🔥 Tap sent",
-                        myLocation = myLocation,
-                        unitSystem = unitSystem,
-                        onClick = { onProfileClick(profile) }
-                    )
+            }
+        }
+
+        val activeReceived = if (selectedTab == 0) receivedTapItems else receivedViewItems
+        val activeSent = if (selectedTab == 0) sentTapItems else sentViewItems
+
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (activeReceived.isEmpty() && activeSent.isEmpty()) {
+                item {
+                    if (selectedTab == 0) {
+                        EmptyStateCard(
+                            icon = Icons.Default.FavoriteBorder,
+                            title = "No Taps Yet",
+                            subtitle = stringResource(R.string.empty_taps)
+                        )
+                    } else {
+                        EmptyStateCard(
+                            icon = Icons.Default.Visibility,
+                            title = "No Profile Views Yet",
+                            subtitle = "When someone views your profile, their ID will appear here."
+                        )
+                    }
+                }
+            } else {
+                if (activeReceived.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = if (selectedTab == 0) "Taps Received (${activeReceived.size})" else "Viewed You (${activeReceived.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                    items(activeReceived, key = { (_, profile) -> "in_${selectedTab}_${profile.userId}" }) { (tap, profile) ->
+                        val isViewOnly = tap.fromName.endsWith("|VIEW")
+                        val viewerId = profile.userIdTag.ifBlank { profile.userId.take(8) }
+                        TapRowCard(
+                            profile = profile,
+                            badgeText = if (isViewOnly) "You viewed by $viewerId" else "🔥 Tapped / Liked you",
+                            isViewOnly = isViewOnly,
+                            viewerId = viewerId,
+                            myLocation = myLocation,
+                            unitSystem = unitSystem,
+                            onClick = { onProfileClick(profile) }
+                        )
+                    }
+                }
+
+                if (activeSent.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = if (selectedTab == 0) "Your Taps Sent (${activeSent.size})" else "Profiles You Viewed (${activeSent.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    items(activeSent, key = { (_, profile) -> "out_${selectedTab}_${profile.userId}" }) { (tap, profile) ->
+                        val isViewOnly = tap.fromName.endsWith("|VIEW")
+                        val viewerId = profile.userIdTag.ifBlank { profile.userId.take(8) }
+                        TapRowCard(
+                            profile = profile,
+                            badgeText = if (isViewOnly) "You viewed $viewerId" else "🔥 Tap sent",
+                            isViewOnly = isViewOnly,
+                            viewerId = viewerId,
+                            myLocation = myLocation,
+                            unitSystem = unitSystem,
+                            onClick = { onProfileClick(profile) }
+                        )
+                    }
                 }
             }
         }
@@ -124,6 +220,8 @@ fun TapsScreen(
 private fun TapRowCard(
     profile: DiscoveryProfile,
     badgeText: String,
+    isViewOnly: Boolean,
+    viewerId: String,
     myLocation: LocationCoords?,
     unitSystem: UnitSystem,
     onClick: () -> Unit
@@ -158,7 +256,7 @@ private fun TapRowCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${formatDistance(distance, unitSystem)} • ${profile.lookingFor}",
+                    text = "ID: $viewerId • ${formatDistance(distance, unitSystem)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -170,9 +268,9 @@ private fun TapRowCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Favorite,
+                    imageVector = if (isViewOnly) Icons.Default.Visibility else Icons.Default.Favorite,
                     contentDescription = badgeText,
-                    tint = MaterialTheme.colorScheme.secondary,
+                    tint = if (isViewOnly) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(

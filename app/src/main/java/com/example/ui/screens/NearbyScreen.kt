@@ -38,11 +38,13 @@ import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -78,6 +80,7 @@ import com.example.ui.theme.StatusOnlineGreen
 import com.example.ui.theme.avatarGradientBrush
 import com.example.util.ImageUtils
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NearbyScreen(
     nearbyState: UiState<List<QueerUpViewModel.NearbyItem>>,
@@ -98,6 +101,8 @@ fun NearbyScreen(
     selectedRoleFilter: String = "All",
     selectedStatusFilter: String = "All",
     columns: Int = 3,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedRoleFilter by remember { mutableStateOf("All") }
@@ -128,13 +133,18 @@ fun NearbyScreen(
         }
     }
 
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(columns),
-        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
         modifier = modifier.fillMaxSize()
     ) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
         if (!hasLocationPermission) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 BeetrootCard(
@@ -304,6 +314,7 @@ fun NearbyScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -329,9 +340,9 @@ private fun NearbyProfileCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(avatarGradientBrush(profile.gradientIndex.toInt()))
-                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp)),
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center
         ) {
             if (bitmap != null) {
@@ -345,7 +356,7 @@ private fun NearbyProfileCard(
                 Text(
                     text = profile.initials.ifBlank { "QU" },
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 28.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.Bold
                     ),
                     color = Color.White.copy(alpha = 0.92f)
@@ -356,11 +367,11 @@ private fun NearbyProfileCard(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .size(10.dp)
+                    .padding(5.dp)
+                    .size(8.dp)
                     .clip(CircleShape)
                     .background(if (profile.online) StatusOnlineGreen else StatusOfflineMuted)
-                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                    .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape)
             )
 
             // Tapped heart badge (top-left)
@@ -371,15 +382,15 @@ private fun NearbyProfileCard(
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(6.dp)
+                        .padding(4.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Favorite,
                         contentDescription = "Tapped",
                         tint = Color.White,
                         modifier = Modifier
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                            .size(12.dp)
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                            .size(10.dp)
                     )
                 }
             }
@@ -390,13 +401,13 @@ private fun NearbyProfileCard(
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
                     .background(Color.Black.copy(alpha = 0.55f))
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = 5.dp, vertical = 3.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "${profile.displayName}, ${profile.age}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

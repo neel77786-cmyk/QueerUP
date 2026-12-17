@@ -7,7 +7,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
@@ -47,9 +46,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ScreenShare
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.automirrored.filled.StopScreenShare
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Call
@@ -57,12 +54,11 @@ import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.ScreenShare
-import androidx.compose.material.icons.filled.StopScreenShare
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.AlertDialog
@@ -76,6 +72,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,6 +80,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,8 +92,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -164,8 +164,21 @@ fun ChatScreen(
     var replyingToMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var activeCallId by remember { mutableStateOf<String?>(null) }
     var incomingCallId by remember { mutableStateOf<String?>(null) }
-    var isCallConnected by remember { mutableStateOf(false) }
     var isOutgoingCall by remember { mutableStateOf(false) }
+    var isCallConnected by remember { mutableStateOf(false) }
+
+    val callPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = (results[Manifest.permission.CAMERA] == true) &&
+            (results[Manifest.permission.RECORD_AUDIO] == true)
+        if (granted && peerProfile != null) {
+            showAttachPanel = false
+            val newCallId = "${currentUserId}_${System.currentTimeMillis()}"
+            onSendText("CALL_INVITE|$newCallId|${peerProfile.displayName}|${System.currentTimeMillis()}")
+            onStartVideoCall(newCallId, true)
+        }
+    }
     var isMicMuted by remember { mutableStateOf(false) }
     var isCameraOff by remember { mutableStateOf(false) }
     val dismissedCallIds = remember { androidx.compose.runtime.mutableStateListOf<String>() }
@@ -415,6 +428,26 @@ fun ChatScreen(
                 },
                 actions = {
                     if (peerProfile != null) {
+                        IconButton(
+                            onClick = {
+                                val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                                val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                if (hasCam && hasMic) {
+                                    val newCallId = "${currentUserId}_${System.currentTimeMillis()}"
+                                    onSendText("CALL_INVITE|$newCallId|${peerProfile?.displayName ?: "Member"}|${System.currentTimeMillis()}")
+                                    onStartVideoCall(newCallId, true)
+                                } else {
+                                    callPermissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+                                }
+                            },
+                            modifier = Modifier.testTag("chat_video_call_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Videocam,
+                                contentDescription = "Video Call",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         TextButton(
                             onClick = onViewProfile,
                             modifier = Modifier.testTag("chat_view_profile_button")
@@ -591,10 +624,8 @@ fun ChatScreen(
                                     if (granted) {
                                         showAttachPanel = false
                                         val newCallId = "${currentUserId}_${System.currentTimeMillis()}"
-                                        activeCallId = newCallId
-                                        isCallConnected = false
-                                        isOutgoingCall = true
                                         onSendText("CALL_INVITE|$newCallId|${peerProfile?.displayName ?: "Member"}|${System.currentTimeMillis()}")
+                                        onStartVideoCall(newCallId, true)
                                     }
                                 }
 
@@ -606,10 +637,8 @@ fun ChatScreen(
                                         if (hasCam && hasMic) {
                                             showAttachPanel = false
                                             val newCallId = "${currentUserId}_${System.currentTimeMillis()}"
-                                            activeCallId = newCallId
-                                            isCallConnected = false
-                                            isOutgoingCall = true
                                             onSendText("CALL_INVITE|$newCallId|${peerProfile?.displayName ?: "Member"}|${System.currentTimeMillis()}")
+                                            onStartVideoCall(newCallId, true)
                                         } else {
                                             callPermissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
                                         }
@@ -801,33 +830,97 @@ fun ChatScreen(
                                 }
                             }
                         }
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(
-                                items = messageList,
-                                key = { msg -> msg.id.ifBlank { "${msg.senderUid}_${msg.text.hashCode()}_${msg.createdAt?.seconds}" } }
-                            ) { msg ->
-                                val isMineMsg = msg.senderUid.trim().equals(currentUserId.trim(), ignoreCase = true)
-                                ChatMessageBubble(
-                                    message = msg,
-                                    isMine = isMineMsg,
-                                    isPeerOnline = peerProfile?.online == true,
-                                    albumAllowTimes = albumAllowTimes,
-                                    onImageClick = { imgData ->
-                                        previewImageBase64 = imgData
-                                        previewMessageId = msg.id
-                                        previewIsTimer10s = imgData.startsWith("TIMER10S:") && !isMineMsg
+                        val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+                        val todayStr = remember { dateFormatter.format(java.util.Date()) }
+                        val yesterdayStr = remember { dateFormatter.format(java.util.Date(System.currentTimeMillis() - 86_400_000L)) }
+                        val showScrollToBottom by remember(messageList.size) {
+                            derivedStateOf {
+                                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                                messageList.isNotEmpty() && lastVisible < messageList.lastIndex - 2
+                            }
+                        }
+
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(
+                                    count = messageList.size,
+                                    key = { idx ->
+                                        val msg = messageList[idx]
+                                        msg.id.ifBlank { "${msg.senderUid}_${msg.text.hashCode()}_${msg.createdAt?.seconds}_$idx" }
+                                    }
+                                ) { idx ->
+                                    val msg = messageList[idx]
+                                    val msgDate = msg.createdAt?.toDate()?.let { dateFormatter.format(it) }
+                                    val prevDate = if (idx > 0) messageList[idx - 1].createdAt?.toDate()?.let { dateFormatter.format(it) } else null
+                                    if (msgDate != null && msgDate != prevDate) {
+                                        val dateLabel = when (msgDate) {
+                                            todayStr -> "Today"
+                                            yesterdayStr -> "Yesterday"
+                                            else -> msgDate
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(99.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                            ) {
+                                                Text(
+                                                    text = dateLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val isMineMsg = msg.senderUid.trim().equals(currentUserId.trim(), ignoreCase = true)
+                                    ChatMessageBubble(
+                                        message = msg,
+                                        isMine = isMineMsg,
+                                        isPeerOnline = peerProfile?.online == true,
+                                        albumAllowTimes = albumAllowTimes,
+                                        onImageClick = { imgData ->
+                                            previewImageBase64 = imgData
+                                            previewMessageId = msg.id
+                                            previewIsTimer10s = imgData.startsWith("TIMER10S:") && !isMineMsg
+                                        },
+                                        onOpenAlbum = { photos -> viewingAlbumPhotos = photos },
+                                        onRequestAlbumView = { albumName -> onSendText("ALBUM_VIEW_REQ|$albumName") },
+                                        onAllowAlbumView = { albumName -> onSendText("ALBUM_VIEW_ALLOW|$albumName|${System.currentTimeMillis()}") },
+                                        onSwipeToReply = { replyingToMessage = msg },
+                                        onLongClick = { messageToDelete = msg }
+                                    )
+                                }
+                            }
+                            if (showScrollToBottom) {
+                                SmallFloatingActionButton(
+                                    onClick = {
+                                        scope.launch {
+                                            if (messageList.isNotEmpty()) {
+                                                listState.animateScrollToItem(messageList.lastIndex)
+                                            }
+                                        }
                                     },
-                                    onOpenAlbum = { photos -> viewingAlbumPhotos = photos },
-                                    onRequestAlbumView = { albumName -> onSendText("ALBUM_VIEW_REQ|$albumName") },
-                                    onAllowAlbumView = { albumName -> onSendText("ALBUM_VIEW_ALLOW|$albumName|${System.currentTimeMillis()}") },
-                                    onSwipeToReply = { replyingToMessage = msg },
-                                    onLongClick = { messageToDelete = msg }
-                                )
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Scroll to bottom"
+                                    )
+                                }
                             }
                         }
                     }
@@ -1013,11 +1106,11 @@ fun ChatScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 FilledIconButton(
                                     onClick = {
+                                        dismissedCallIds.add(currentId)
                                         onSendText("CALL_ACCEPT|$currentId")
-                                        activeCallId = currentId
                                         incomingCallId = null
-                                        isCallConnected = true
-                                        isOutgoingCall = false
+                                        activeCallId = null
+                                        onStartVideoCall(currentId, false)
                                     },
                                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFF2E7D32)),
                                     modifier = Modifier.size(64.dp)
@@ -1028,22 +1121,6 @@ fun ChatScreen(
                             }
                         }
                     } else {
-                        val mediaProjectionManager = remember(context) {
-                            context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
-                        }
-                        var isScreenSharing by remember { mutableStateOf(false) }
-
-                        val screenShareLauncher = rememberLauncherForActivityResult(
-                            contract = ActivityResultContracts.StartActivityForResult()
-                        ) { result ->
-                            if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-                                val ok = rtcManager?.startScreenShare(result.data!!) ?: false
-                                isScreenSharing = ok
-                            } else {
-                                isScreenSharing = false
-                            }
-                        }
-
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1065,29 +1142,6 @@ fun ChatScreen(
                                 )
                             }
                             FilledIconButton(
-                                onClick = {
-                                    if (isScreenSharing) {
-                                        rtcManager?.stopScreenShare()
-                                        isScreenSharing = false
-                                    } else {
-                                        val intent = mediaProjectionManager?.createScreenCaptureIntent()
-                                        if (intent != null) {
-                                            screenShareLauncher.launch(intent)
-                                        }
-                                    }
-                                },
-                                colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = if (isScreenSharing) Color(0xFF2E7D32) else Color.White.copy(alpha = 0.16f)
-                                ),
-                                modifier = Modifier.size(56.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isScreenSharing) Icons.AutoMirrored.Filled.StopScreenShare else Icons.AutoMirrored.Filled.ScreenShare,
-                                    contentDescription = "Screen Share",
-                                    tint = Color.White
-                                )
-                            }
-                            FilledIconButton(
                                 onClick = { isCameraOff = !isCameraOff },
                                 colors = IconButtonDefaults.filledIconButtonColors(
                                     containerColor = if (isCameraOff) Color.White else Color.White.copy(alpha = 0.16f)
@@ -1102,10 +1156,6 @@ fun ChatScreen(
                             }
                             FilledIconButton(
                                 onClick = {
-                                    if (isScreenSharing) {
-                                        rtcManager?.stopScreenShare()
-                                        isScreenSharing = false
-                                    }
                                     dismissedCallIds.add(currentId)
                                     onSendText("CALL_END|$currentId")
                                     activeCallId = null
@@ -1275,6 +1325,18 @@ fun ChatScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("🔥 Send Hot Like")
+                    }
+                    if (msg.msgType == "text" && msg.text != "__DELETED__") {
+                        val clipboard = LocalClipboardManager.current
+                        TextButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(msg.text))
+                                messageToDelete = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("📋 Copy Message")
+                        }
                     }
                     TextButton(
                         onClick = {
@@ -1802,12 +1864,21 @@ private fun ChatMessageBubble(
                             )
                         }
                         if (isMine) {
-                            val isDelivered = !message.isPending && message.createdAt != null && isPeerOnline
+                            val isRead = message.readAt != null
+                            val isDelivered = isRead || message.deliveredAt != null || (!message.isPending && message.createdAt != null && isPeerOnline)
                             Icon(
                                 imageVector = if (isDelivered) Icons.Default.DoneAll else Icons.Default.Check,
-                                contentDescription = if (isDelivered) "Delivered" else "Sent",
-                                tint = if (isDelivered) Color(0xFF80D8FF) else textColor.copy(alpha = 0.65f),
-                                modifier = Modifier.size(13.dp)
+                                contentDescription = when {
+                                    isRead -> "Read"
+                                    isDelivered -> "Delivered"
+                                    else -> "Sent"
+                                },
+                                tint = when {
+                                    isRead -> Color(0xFF00E676)
+                                    isDelivered -> textColor.copy(alpha = 0.80f)
+                                    else -> textColor.copy(alpha = 0.65f)
+                                },
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }

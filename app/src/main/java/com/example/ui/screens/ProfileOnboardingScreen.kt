@@ -5,6 +5,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.MarkEmailRead
@@ -43,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,6 +58,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -112,14 +118,15 @@ fun ProfileOnboardingScreen(
     var generatedUserId by remember(currentUserId) { mutableStateOf(generateUserTag(currentUserId)) }
     var copiedId by remember { mutableStateOf(false) }
 
-    var displayName by remember { mutableStateOf(defaultDisplayName.take(24)) }
-    var ageText by remember { mutableStateOf("24") }
-    var lookingFor by remember { mutableStateOf("Dates") }
-    var playRole by remember { mutableStateOf("") }
+    val currentYear = remember { java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) }
+    var displayName by remember { mutableStateOf("") }
+    var birthYearText by remember { mutableStateOf("") }
+    var lookingFor by remember { mutableStateOf("") }
+    var playRole by remember { mutableStateOf<String?>(null) }
     var height by remember { mutableStateOf("") }
-    var bodyType by remember { mutableStateOf("") }
-    var gender by remember { mutableStateOf("") }
-    var relationshipStatus by remember { mutableStateOf("") }
+    var bodyType by remember { mutableStateOf<String?>(null) }
+    var gender by remember { mutableStateOf<String?>(null) }
+    var relationshipStatus by remember { mutableStateOf<String?>(null) }
     var bio by remember { mutableStateOf("") }
     var avatarBase64 by remember { mutableStateOf<String?>(null) }
 
@@ -127,9 +134,24 @@ fun ProfileOnboardingScreen(
     var activePolicyTab by remember { mutableStateOf<PolicyTab?>(null) }
 
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var showMissingHighlights by remember { mutableStateOf(false) }
     var avatarWarning by remember { mutableStateOf<String?>(null) }
     var isCheckingAvatar by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+
+    val warningYellow = Color(0xFFFFD600)
+    val parsedYearForValidation = birthYearText.toIntOrNull() ?: 0
+    val computedAgeForValidation = if (parsedYearForValidation in 1900..currentYear) currentYear - parsedYearForValidation else 0
+    val isNameMissing = showMissingHighlights && displayName.trim().isEmpty()
+    val isBirthYearMissing = showMissingHighlights && (birthYearText.length != 4 || computedAgeForValidation < 18 || computedAgeForValidation > 99)
+    val isRoleMissing = showMissingHighlights && playRole == null
+    val isHeightMissing = showMissingHighlights && height.trim().isEmpty()
+    val isBodyTypeMissing = showMissingHighlights && bodyType == null
+    val isGenderMissing = showMissingHighlights && gender == null
+    val isRelationshipMissing = showMissingHighlights && relationshipStatus == null
+    val isLookingForMissing = showMissingHighlights && lookingFor.isEmpty()
+    val isBioMissing = showMissingHighlights && bio.trim().isEmpty()
+    val isTermsMissing = showMissingHighlights && !acceptedTerms
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -178,20 +200,42 @@ fun ProfileOnboardingScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    ProfileAvatar(
-                        initials = buildInitials(displayName),
-                        gradientIndex = abs(currentUserId.hashCode()) % 7,
-                        avatarBase64 = avatarBase64,
-                        online = true,
-                        size = 68.dp,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .size(68.dp)
                             .clickable {
                                 photoPicker.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             }
                             .testTag("onboarding_avatar_picker")
-                    )
+                    ) {
+                        ProfileAvatar(
+                            initials = buildInitials(displayName),
+                            gradientIndex = abs(currentUserId.hashCode()) % 7,
+                            avatarBase64 = avatarBase64,
+                            online = if (avatarWarning == null) true else null,
+                            size = 68.dp
+                        )
+                        if (avatarWarning != null) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Red.copy(alpha = 0.55f))
+                                    .border(2.dp, Color(0xFFFF5252), CircleShape)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Block,
+                                    contentDescription = "Photo banned",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = stringResource(R.string.onboarding_title),
@@ -330,20 +374,46 @@ fun ProfileOnboardingScreen(
                         label = { Text("Display Name") },
                         placeholder = { Text("e.g. Aarav") },
                         singleLine = true,
+                        colors = if (isNameMissing) {
+                            OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = warningYellow,
+                                unfocusedBorderColor = warningYellow,
+                                focusedLabelColor = warningYellow,
+                                unfocusedLabelColor = warningYellow
+                            )
+                        } else {
+                            OutlinedTextFieldDefaults.colors()
+                        },
                         modifier = Modifier
                             .weight(1.7f)
                             .testTag("onboarding_name_input")
                     )
 
+                    val parsedBirthYear = birthYearText.toIntOrNull() ?: 0
+                    val computedAge = if (parsedBirthYear in 1900..currentYear) currentYear - parsedBirthYear else 0
                     OutlinedTextField(
-                        value = ageText,
+                        value = birthYearText,
                         onValueChange = { input ->
-                            val digits = input.filter { it.isDigit() }.take(2)
-                            ageText = digits
+                            val digits = input.filter { it.isDigit() }.take(4)
+                            birthYearText = digits
                         },
-                        label = { Text("Age (18+)") },
+                        label = { Text("Birth Year") },
+                        placeholder = { Text("e.g. 1998") },
+                        supportingText = if (birthYearText.length == 4 && computedAge in 18..99) {
+                            { Text("Age: $computedAge yrs") }
+                        } else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
+                        colors = if (isBirthYearMissing) {
+                            OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = warningYellow,
+                                unfocusedBorderColor = warningYellow,
+                                focusedLabelColor = warningYellow,
+                                unfocusedLabelColor = warningYellow
+                            )
+                        } else {
+                            OutlinedTextFieldDefaults.colors()
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("onboarding_age_input")
@@ -355,11 +425,19 @@ fun ProfileOnboardingScreen(
                     Text(
                         text = "Role Play",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isRoleMissing) warningYellow else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = if (isRoleMissing) {
+                            Modifier
+                                .fillMaxWidth()
+                                .border(1.5.dp, warningYellow, RoundedCornerShape(12.dp))
+                                .padding(8.dp)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        }
                     ) {
                         QueerUpConstants.PLAY_ROLE_OPTIONS.forEach { option ->
                             val label = option.ifEmpty { "Prefer not to say" }
@@ -380,14 +458,36 @@ fun ProfileOnboardingScreen(
                         onValueChange = { if (it.length <= 20) height = it },
                         label = { Text("Height (e.g. 167 cm)") },
                         singleLine = true,
+                        colors = if (isHeightMissing) {
+                            OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = warningYellow,
+                                unfocusedBorderColor = warningYellow,
+                                focusedLabelColor = warningYellow,
+                                unfocusedLabelColor = warningYellow
+                            )
+                        } else {
+                            OutlinedTextFieldDefaults.colors()
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(text = "Body Type", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = "Body Type",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isBodyTypeMissing) warningYellow else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = if (isBodyTypeMissing) {
+                            Modifier
+                                .fillMaxWidth()
+                                .border(1.5.dp, warningYellow, RoundedCornerShape(12.dp))
+                                .padding(8.dp)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        }
                     ) {
                         QueerUpConstants.BODY_TYPE_OPTIONS.forEach { option ->
                             FilterChip(
@@ -399,10 +499,22 @@ fun ProfileOnboardingScreen(
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(text = "Gender", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = "Gender",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isGenderMissing) warningYellow else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = if (isGenderMissing) {
+                            Modifier
+                                .fillMaxWidth()
+                                .border(1.5.dp, warningYellow, RoundedCornerShape(12.dp))
+                                .padding(8.dp)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        }
                     ) {
                         QueerUpConstants.GENDER_OPTIONS.forEach { option ->
                             FilterChip(
@@ -414,10 +526,22 @@ fun ProfileOnboardingScreen(
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(text = "Relationship Status", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = "Relationship Status",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isRelationshipMissing) warningYellow else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = if (isRelationshipMissing) {
+                            Modifier
+                                .fillMaxWidth()
+                                .border(1.5.dp, warningYellow, RoundedCornerShape(12.dp))
+                                .padding(8.dp)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        }
                     ) {
                         QueerUpConstants.RELATIONSHIP_OPTIONS.forEach { option ->
                             FilterChip(
@@ -434,11 +558,19 @@ fun ProfileOnboardingScreen(
                     Text(
                         text = "Looking For",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isLookingForMissing) warningYellow else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = if (isLookingForMissing) {
+                            Modifier
+                                .fillMaxWidth()
+                                .border(1.5.dp, warningYellow, RoundedCornerShape(12.dp))
+                                .padding(8.dp)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        }
                     ) {
                         QueerUpConstants.LOOKING_FOR_OPTIONS.forEach { option ->
                             FilterChip(
@@ -454,10 +586,20 @@ fun ProfileOnboardingScreen(
                 OutlinedTextField(
                     value = bio,
                     onValueChange = { if (it.length <= 160) bio = it },
-                    label = { Text("Short Bio (Optional)") },
+                    label = { Text("Short Bio") },
                     placeholder = { Text("Tell nearby people a little about yourself...") },
                     minLines = 2,
                     maxLines = 3,
+                    colors = if (isBioMissing) {
+                        OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = warningYellow,
+                            unfocusedBorderColor = warningYellow,
+                            focusedLabelColor = warningYellow,
+                            unfocusedLabelColor = warningYellow
+                        )
+                    } else {
+                        OutlinedTextFieldDefaults.colors()
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("onboarding_bio_input")
@@ -606,7 +748,7 @@ fun ProfileOnboardingScreen(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    border = BorderStroke(if (isTermsMissing) 1.5.dp else 1.dp, if (isTermsMissing) warningYellow else MaterialTheme.colorScheme.outline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -663,37 +805,56 @@ fun ProfileOnboardingScreen(
                 }
 
                 if (errorMsg != null) {
-                    Text(
-                        text = errorMsg ?: "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = warningYellow.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, warningYellow),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = errorMsg ?: "",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = warningYellow,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
                 }
 
                 Button(
                     onClick = {
                         val trimmedName = displayName.trim()
-                        val age = ageText.toIntOrNull() ?: 0
+                        val birthYear = birthYearText.toIntOrNull() ?: 0
+                        val age = if (birthYear in 1900..currentYear) currentYear - birthYear else 0
+                        val trimmedHeight = height.trim()
+                        val trimmedBio = bio.trim()
+                        showMissingHighlights = true
                         when {
                             trimmedName.isEmpty() -> errorMsg = "Please enter your display name."
-                            age < 18 || age > 99 -> errorMsg = "You must be between 18 and 99 years old."
+                            birthYearText.length != 4 || age < 18 || age > 99 -> errorMsg = "Please enter a valid 4-digit birth year (age 18-99)."
+                            playRole == null -> errorMsg = "Please select your Role Play."
+                            trimmedHeight.isEmpty() -> errorMsg = "Please enter your height."
+                            bodyType == null -> errorMsg = "Please select your Body Type."
+                            gender == null -> errorMsg = "Please select your Gender."
+                            relationshipStatus == null -> errorMsg = "Please select your Relationship Status."
+                            lookingFor.isEmpty() -> errorMsg = "Please select what you are Looking For."
+                            trimmedBio.isEmpty() -> errorMsg = "Please enter your short bio."
                             !acceptedTerms -> errorMsg = "Please confirm you are 18+ and accept the Terms & Conditions."
                             else -> {
+                                showMissingHighlights = false
                                 errorMsg = null
                                 isSaving = true
-                                val finalBio = bio.trim().ifEmpty { "Looking for $lookingFor" }
                                 onSaveProfile(
                                     trimmedName,
                                     age,
-                                    finalBio,
+                                    trimmedBio,
                                     lookingFor,
-                                    playRole,
+                                    playRole.orEmpty(),
                                     avatarBase64,
                                     generatedUserId,
-                                    height.trim(),
-                                    bodyType,
-                                    gender,
-                                    relationshipStatus
+                                    trimmedHeight,
+                                    bodyType.orEmpty(),
+                                    gender.orEmpty(),
+                                    relationshipStatus.orEmpty()
                                 ) { ok ->
                                     isSaving = false
                                     if (!ok) errorMsg = "Could not create account. Please try again."

@@ -8,9 +8,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -35,6 +39,7 @@ import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -94,6 +99,7 @@ import androidx.navigation.navArgument
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.authStateFlow
 import com.example.auth.signOut
+import com.example.data.DiscoveryProfile
 import com.example.data.LocationCoords
 import com.example.data.QueerUpRepository
 import com.example.data.ThemeMode
@@ -138,6 +144,7 @@ const val ROUTE_CHAT = "$ROUTE_CHAT_PREFIX/{peerUid}"
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.google.android.gms.ads.MobileAds.initialize(this) {}
         enableEdgeToEdge()
         setContent {
             val context = LocalContext.current
@@ -167,6 +174,12 @@ fun AppContent(
     val auth = Firebase.auth
 
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    var showWelcome by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(5200L)
+        showWelcome = false
+    }
 
     LaunchedEffect(Unit) {
         if (auth.currentUser == null) {
@@ -180,48 +193,90 @@ fun AppContent(
         }
     }
 
-    val user = currentUser
-    if (user == null) {
-        onThemeResolved(ThemeMode.DARK)
-        AuthScreen(onAuthSuccess = {})
-    } else {
-        val uid = user.uid
-        key(uid) {
-            val viewModel: QueerUpViewModel = viewModel(
-                key = uid,
-                factory = viewModelFactory {
-                    initializer {
-                        val app = checkNotNull(this[APPLICATION_KEY]) {
-                            "APPLICATION_KEY missing from CreationExtras"
+    Box(modifier = Modifier.fillMaxSize()) {
+        val user = currentUser
+        if (user == null) {
+            onThemeResolved(ThemeMode.DARK)
+            AuthScreen(onAuthSuccess = {})
+        } else {
+            val uid = user.uid
+            key(uid) {
+                val viewModel: QueerUpViewModel = viewModel(
+                    key = uid,
+                    factory = viewModelFactory {
+                        initializer {
+                            val app = checkNotNull(this[APPLICATION_KEY]) {
+                                "APPLICATION_KEY missing from CreationExtras"
+                            }
+                            val databaseId = app.getString(R.string.firestore_database_id)
+                            val db = FirebaseFirestore.getInstance(databaseId).apply {
+                                try {
+                                    val settings = com.google.firebase.firestore.FirebaseFirestoreSettings.Builder()
+                                        .setLocalCacheSettings(com.google.firebase.firestore.PersistentCacheSettings.newBuilder().build())
+                                        .build()
+                                    firestoreSettings = settings
+                                } catch (_: Exception) {}
+                            }
+                            QueerUpViewModel(
+                                repository = QueerUpRepository(db = db, appContext = app),
+                                currentUserId = uid
+                            )
                         }
-                        val databaseId = app.getString(R.string.firestore_database_id)
-                        val db = FirebaseFirestore.getInstance(databaseId).apply {
-                            try {
-                                val settings = com.google.firebase.firestore.FirebaseFirestoreSettings.Builder()
-                                    .setLocalCacheSettings(com.google.firebase.firestore.PersistentCacheSettings.newBuilder().build())
-                                    .build()
-                                firestoreSettings = settings
-                            } catch (_: Exception) {}
-                        }
-                        QueerUpViewModel(
-                            repository = QueerUpRepository(db = db, appContext = app),
-                            currentUserId = uid
-                        )
+                    }
+                )
+
+                AuthenticatedQueerUpApp(
+                    viewModel = viewModel,
+                    defaultDisplayName = user.displayName ?: user.email?.substringBefore("@") ?: "Member",
+                    defaultEmail = user.email.orEmpty(),
+                    onThemeResolved = onThemeResolved,
+                    onSignOut = {
+                        viewModel.setOnlinePresence(false)
+                        signOut(credentialManager = credentialManager, scope = scope)
+                    }
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showWelcome,
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            QueerUpWelcomeScreen(onFinished = { showWelcome = false })
+        }
+    }
+}
+
+@Composable
+private fun QueerUpWelcomeScreen(onFinished: () -> Unit) {
+    val context = LocalContext.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.ui.viewinterop.AndroidView(
+            factory = { ctx ->
+                android.widget.VideoView(ctx).apply {
+                    val uri = android.net.Uri.parse("android.resource://${ctx.packageName}/${R.raw.welcome_video}")
+                    setVideoURI(uri)
+                    setOnPreparedListener { mp ->
+                        mp.isLooping = false
+                        start()
+                    }
+                    setOnCompletionListener {
+                        onFinished()
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        onFinished()
+                        true
                     }
                 }
-            )
-
-            AuthenticatedQueerUpApp(
-                viewModel = viewModel,
-                defaultDisplayName = user.displayName ?: user.email?.substringBefore("@") ?: "Member",
-                defaultEmail = user.email.orEmpty(),
-                onThemeResolved = onThemeResolved,
-                onSignOut = {
-                    viewModel.setOnlinePresence(false)
-                    signOut(credentialManager = credentialManager, scope = scope)
-                }
-            )
-        }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 
@@ -256,6 +311,7 @@ private fun AuthenticatedQueerUpApp(
     val actionError by viewModel.actionError.collectAsStateWithLifecycle()
     val isSecretUnlocked by viewModel.isSecretUnlocked.collectAsStateWithLifecycle()
     val secretSecondsLeft by viewModel.secretSecondsLeft.collectAsStateWithLifecycle()
+    val isRefreshingNearby by viewModel.isRefreshingNearby.collectAsStateWithLifecycle()
     val emailVerificationState by viewModel.emailVerificationState.collectAsStateWithLifecycle()
 
     val settings = (userSettingsState as? UiState.Success)?.data
@@ -277,14 +333,15 @@ private fun AuthenticatedQueerUpApp(
         )
     }
 
-    val fetchDeviceLocation = remember(context) {
+    val fusedClient = remember(context) { LocationServices.getFusedLocationProviderClient(context) }
+
+    val fetchDeviceLocation = remember(context, fusedClient) {
         {
             if (ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.ACCESS_COARSE_LOCATION
                 ) == PackageManager.PERMISSION_GRANTED
             ) {
-                val fusedClient = LocationServices.getFusedLocationProviderClient(context)
                 fusedClient.lastLocation.addOnSuccessListener { loc ->
                     if (loc != null) {
                         viewModel.updateDeviceLocation(LocationCoords(loc.latitude, loc.longitude))
@@ -466,7 +523,10 @@ private fun AuthenticatedQueerUpApp(
                 allProfilesList.associateBy { it.userId }
             }
             val sentTapUids = remember(sentTapsState) {
-                (sentTapsState as? UiState.Success)?.data?.map { it.toUid }?.toSet() ?: emptySet()
+                (sentTapsState as? UiState.Success)?.data
+                    ?.filter { !it.fromName.endsWith("|VIEW") }
+                    ?.map { it.toUid }
+                    ?.toSet() ?: emptySet()
             }
             val readChatsPrefs = remember(viewModel.currentUserId) {
                 context.getSharedPreferences("queerup_read_chats_${viewModel.currentUserId}", android.content.Context.MODE_PRIVATE)
@@ -495,17 +555,20 @@ private fun AuthenticatedQueerUpApp(
                     }
                 }
             }
-            val chatsCount = remember(chatRoomsState, hiddenIds, readChatTimestamps.toMap()) {
-                (chatRoomsState as? UiState.Success)?.data?.count { room ->
+            val unreadChatPeerUids = remember(chatRoomsState, hiddenIds, readChatTimestamps.toMap()) {
+                (chatRoomsState as? UiState.Success)?.data?.mapNotNull { room ->
                     val peer = room.participants.firstOrNull { it != viewModel.currentUserId }
                     val lastTs = room.lastUpdated?.toDate()?.time ?: 0L
                     val lastRead = peer?.let { readChatTimestamps[it] } ?: 0L
-                    peer != null &&
+                    if (
+                        peer != null &&
                         peer !in hiddenIds &&
                         room.lastSenderUid != viewModel.currentUserId &&
                         lastTs > lastRead
-                } ?: 0
+                    ) peer else null
+                }?.toSet() ?: emptySet()
             }
+            val chatsCount = unreadChatPeerUids.size
             val messageCountsByPeer = remember(chatRoomsState) {
                 (chatRoomsState as? UiState.Success)?.data?.mapNotNull { room ->
                     val peer = room.participants.firstOrNull { it != viewModel.currentUserId }
@@ -535,7 +598,7 @@ private fun AuthenticatedQueerUpApp(
                     .background(MaterialTheme.colorScheme.background)
             ) {
                 val isWideLayout = maxWidth >= 600.dp
-                val gridColumns = if (maxWidth >= 840.dp) 4 else if (isWideLayout) 3 else 2
+                val gridColumns = if (maxWidth >= 840.dp) 4 else 3
 
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -624,8 +687,8 @@ private fun AuthenticatedQueerUpApp(
                                 NavigationBarItem(
                                     selected = currentRoute == ROUTE_SECRET,
                                     onClick = { navigateToTab(ROUTE_SECRET) },
-                                    icon = { Icon(Icons.Default.Lock, contentDescription = null) },
-                                    label = { Text(stringResource(R.string.nav_secret)) },
+                                    icon = { Icon(Icons.Default.Person, contentDescription = null) },
+                                    label = { Text("Profile") },
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = MaterialTheme.colorScheme.onPrimary,
                                         selectedTextColor = MaterialTheme.colorScheme.tertiary,
@@ -711,7 +774,26 @@ private fun AuthenticatedQueerUpApp(
                                         },
                                         selectedRoleFilter = selectedRoleFilter,
                                         selectedStatusFilter = selectedStatusFilter,
-                                        columns = gridColumns
+                                        columns = gridColumns,
+                                        isRefreshing = isRefreshingNearby,
+                                        onRefresh = {
+                                            viewModel.refreshNearby()
+                                            if (hasLocationPermission) {
+                                                try {
+                                                    val cts = CancellationTokenSource()
+                                                    fusedClient.getCurrentLocation(
+                                                        Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                                                        cts.token
+                                                    ).addOnSuccessListener { fresh ->
+                                                        if (fresh != null) {
+                                                            viewModel.updateDeviceLocation(
+                                                                LocationCoords(fresh.latitude, fresh.longitude)
+                                                            )
+                                                        }
+                                                    }
+                                                } catch (_: SecurityException) {}
+                                            }
+                                        }
                                     )
                                 }
 
@@ -737,6 +819,7 @@ private fun AuthenticatedQueerUpApp(
                                         hiddenUserIds = hiddenIds,
                                         myLocation = myLocation,
                                         unitSystem = unitSystem,
+                                        unreadPeerUids = unreadChatPeerUids,
                                         onOpenChat = { peerUid ->
                                             viewModel.openChatWith(peerUid)
                                             navController.navigate("$ROUTE_CHAT_PREFIX/$peerUid")
@@ -745,7 +828,20 @@ private fun AuthenticatedQueerUpApp(
                                 }
 
                                 composable(ROUTE_SECRET) {
+                                    val blockedProfilesList = remember(hiddenIds, profilesByUid) {
+                                        hiddenIds.map { uid ->
+                                            profilesByUid[uid] ?: DiscoveryProfile(
+                                                userId = uid,
+                                                userIdTag = uid.take(8),
+                                                displayName = "Blocked User"
+                                            )
+                                        }
+                                    }
                                     SecretSpaceScreen(
+                                        myProfile = myProfile,
+                                        onEditProfile = { showMyProfileEditor = true },
+                                        blockedProfiles = blockedProfilesList,
+                                        onUnblockUser = viewModel::unblockProfile,
                                         isUnlocked = isSecretUnlocked,
                                         secondsLeft = secretSecondsLeft,
                                         hasPinConfigured = !settings?.secretPin.isNullOrBlank(),
@@ -842,9 +938,30 @@ private fun AuthenticatedQueerUpApp(
                                                 viewModel.selectProfile(peerProfile.userId)
                                             }
                                         },
-                                        onSendText = { text -> viewModel.sendTextMessage(peerUid, text) },
-                                        onSendPhotoBase64 = { b64 -> viewModel.sendPhotoMessage(peerUid, b64) },
-                                        onSendLocation = { distLabel -> viewModel.sendLocationMessage(peerUid, distLabel) },
+                                        onSendText = { text ->
+                                            val roomId = com.example.data.getChatRoomId(viewModel.currentUserId, peerUid)
+                                            context.getSharedPreferences(
+                                                "queerup_deleted_chats_${viewModel.currentUserId}",
+                                                android.content.Context.MODE_PRIVATE
+                                            ).edit().remove(roomId).apply()
+                                            viewModel.sendTextMessage(peerUid, text)
+                                        },
+                                        onSendPhotoBase64 = { b64 ->
+                                            val roomId = com.example.data.getChatRoomId(viewModel.currentUserId, peerUid)
+                                            context.getSharedPreferences(
+                                                "queerup_deleted_chats_${viewModel.currentUserId}",
+                                                android.content.Context.MODE_PRIVATE
+                                            ).edit().remove(roomId).apply()
+                                            viewModel.sendPhotoMessage(peerUid, b64)
+                                        },
+                                        onSendLocation = { distLabel ->
+                                            val roomId = com.example.data.getChatRoomId(viewModel.currentUserId, peerUid)
+                                            context.getSharedPreferences(
+                                                "queerup_deleted_chats_${viewModel.currentUserId}",
+                                                android.content.Context.MODE_PRIVATE
+                                            ).edit().remove(roomId).apply()
+                                            viewModel.sendLocationMessage(peerUid, distLabel)
+                                        },
                                         quickGalleryImages = settings?.quickGalleryImages?.map {
                                             com.example.util.ChatCrypto.decrypt("quick_gallery_${viewModel.currentUserId}", it)
                                         } ?: emptyList(),

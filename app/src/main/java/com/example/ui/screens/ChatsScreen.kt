@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,9 +12,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material3.AlertDialog
@@ -20,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -27,9 +32,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -53,6 +60,7 @@ fun ChatsScreen(
     myLocation: LocationCoords?,
     unitSystem: UnitSystem,
     onOpenChat: (String) -> Unit,
+    unreadPeerUids: Set<String> = emptySet(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -64,16 +72,96 @@ fun ChatsScreen(
             deletedChatsPrefs.all.forEach { (k, v) -> if (v is Long) put(k, v) }
         }
     }
+    val savedChatsPrefs = remember(currentUserId) {
+        context.getSharedPreferences("queerup_saved_chat_list_$currentUserId", android.content.Context.MODE_PRIVATE)
+    }
+    var savedRoomsMap by remember(currentUserId) {
+        mutableStateOf(
+            buildMap<String, Pair<ChatRoom, DiscoveryProfile?>> {
+                savedChatsPrefs.all.forEach { (roomId, raw) ->
+                    val jsonStr = raw as? String ?: return@forEach
+                    try {
+                        val obj = org.json.JSONObject(jsonStr)
+                        val peerUid = obj.optString("peerUid")
+                        if (peerUid.isNotBlank()) {
+                            val tsMs = obj.optLong("lastUpdatedMs", 0L)
+                            val room = ChatRoom(
+                                id = roomId,
+                                participants = listOf(currentUserId, peerUid).sorted(),
+                                lastMessage = obj.optString("lastMessage", ""),
+                                lastSenderUid = obj.optString("lastSenderUid", ""),
+                                lastUpdated = if (tsMs > 0L) com.google.firebase.Timestamp(java.util.Date(tsMs)) else null
+                            )
+                            val cachedName = obj.optString("peerName", "")
+                            val cachedProfile = if (cachedName.isNotBlank()) {
+                                DiscoveryProfile(
+                                    userId = peerUid,
+                                    displayName = cachedName,
+                                    age = obj.optLong("peerAge", 18L),
+                                    initials = obj.optString("peerInitials", "QU"),
+                                    gradientIndex = obj.optLong("peerGradientIndex", 0L)
+                                )
+                            } else null
+                            put(roomId, room to cachedProfile)
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+        )
+    }
     var chatToDelete by remember { mutableStateOf<Pair<String, String>?>(null) } // roomId, peerUid
 
-    val rooms = (chatRoomsState as? UiState.Success)?.data ?: emptyList()
-    val visibleRooms = rooms.mapNotNull { room ->
+    val liveRooms = (chatRoomsState as? UiState.Success)?.data
+    LaunchedEffect(liveRooms, profilesByUid) {
+        if (liveRooms != null) {
+            val editor = savedChatsPrefs.edit()
+            val updated = savedRoomsMap.toMutableMap()
+            liveRooms.forEach { room ->
+                val peerUid = room.participants.firstOrNull { it != currentUserId } ?: return@forEach
+                val profile = profilesByUid[peerUid] ?: updated[room.id]?.second
+                updated[room.id] = room to profile
+                val obj = org.json.JSONObject().apply {
+                    put("peerUid", peerUid)
+                    put("lastMessage", room.lastMessage)
+                    put("lastSenderUid", room.lastSenderUid)
+                    put("lastUpdatedMs", room.lastUpdated?.toDate()?.time ?: System.currentTimeMillis())
+                    if (profile != null) {
+                        put("peerName", profile.displayName)
+                        put("peerAge", profile.age)
+                        put("peerInitials", profile.initials)
+                        put("peerGradientIndex", profile.gradientIndex)
+                    }
+                }
+                editor.putString(room.id, obj.toString())
+            }
+            editor.apply()
+            savedRoomsMap = updated
+        }
+    }
+
+    val mergedRooms = remember(liveRooms, savedRoomsMap, profilesByUid) {
+        val byId = LinkedHashMap<String, Pair<ChatRoom, DiscoveryProfile?>>()
+        liveRooms?.forEach { room ->
+            val peerUid = room.participants.firstOrNull { it != currentUserId } ?: return@forEach
+            byId[room.id] = room to (profilesByUid[peerUid] ?: savedRoomsMap[room.id]?.second)
+        }
+        savedRoomsMap.forEach { (roomId, pair) ->
+            if (!byId.containsKey(roomId)) {
+                val peerUid = pair.first.participants.firstOrNull { it != currentUserId }
+                val profile = if (peerUid != null) profilesByUid[peerUid] ?: pair.second else pair.second
+                byId[roomId] = pair.first to profile
+            }
+        }
+        byId.values.sortedByDescending { (room, _) -> room.lastUpdated?.toDate()?.time ?: System.currentTimeMillis() }
+    }
+
+    val visibleRooms = mergedRooms.mapNotNull { (room, cachedProfile) ->
         val peerUid = room.participants.firstOrNull { it != currentUserId } ?: return@mapNotNull null
         if (peerUid in hiddenUserIds) return@mapNotNull null
         val deletedAt = deletedChatTimestamps[room.id] ?: 0L
         val lastUpdatedMs = room.lastUpdated?.toDate()?.time ?: 0L
-        if (deletedAt > 0L && lastUpdatedMs <= deletedAt) return@mapNotNull null
-        room to profilesByUid[peerUid]
+        if (deletedAt > 0L && room.lastUpdated != null && lastUpdatedMs <= deletedAt) return@mapNotNull null
+        room to (profilesByUid[peerUid] ?: cachedProfile)
     }
 
     LazyColumn(
@@ -104,11 +192,16 @@ fun ChatsScreen(
                 val distanceText = peerProfile?.let {
                     formatDistance(computeDistanceMeters(myLocation, it.latitude, it.longitude), unitSystem)
                 } ?: "Nearby"
-                val preview = if (room.lastSenderUid == currentUserId) {
-                    "You: ${room.lastMessage}"
-                } else {
-                    room.lastMessage
+                val formattedLastMsg = when {
+                    room.lastMessage.startsWith("CALL_") -> "📹 Video Call"
+                    else -> room.lastMessage.ifBlank { "💬 Message" }
                 }
+                val preview = if (room.lastSenderUid == currentUserId) {
+                    "You: $formattedLastMsg"
+                } else {
+                    formattedLastMsg
+                }
+                val isUnread = peerUid in unreadPeerUids
 
                 @OptIn(ExperimentalFoundationApi::class)
                 BeetrootCard(
@@ -155,13 +248,35 @@ fun ChatsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Text(
-                                text = preview,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = preview,
+                                    style = if (isUnread) {
+                                        MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                                    } else {
+                                        MaterialTheme.typography.bodyMedium
+                                    },
+                                    color = if (isUnread) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isUnread) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -182,6 +297,8 @@ fun ChatsScreen(
                         val now = System.currentTimeMillis()
                         deletedChatTimestamps[roomId] = now
                         deletedChatsPrefs.edit().putLong(roomId, now).apply()
+                        savedChatsPrefs.edit().remove(roomId).apply()
+                        savedRoomsMap = savedRoomsMap - roomId
                         context.getSharedPreferences("queerup_chat_cache_${currentUserId}_$peerUid", android.content.Context.MODE_PRIVATE)
                             .edit().clear().apply()
                         chatToDelete = null

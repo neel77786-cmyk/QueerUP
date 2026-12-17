@@ -116,6 +116,8 @@ data class SecretPhoto(
     val userId: String = "",
     val imageData: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
+    val deliveredAt: Timestamp? = null,
+    val readAt: Timestamp? = null,
     @get:com.google.firebase.firestore.Exclude val isPending: Boolean = false
 )
 
@@ -127,6 +129,8 @@ data class TapRecord(
     val fromName: String = "",
     val toUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
+    val deliveredAt: Timestamp? = null,
+    val readAt: Timestamp? = null,
     @get:com.google.firebase.firestore.Exclude val isPending: Boolean = false
 )
 
@@ -153,6 +157,8 @@ data class ChatMessage(
     val imageData: String? = null,
     val locationDetail: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
+    val deliveredAt: Timestamp? = null,
+    val readAt: Timestamp? = null,
     @get:com.google.firebase.firestore.Exclude val isPending: Boolean = false
 )
 

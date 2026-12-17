@@ -409,11 +409,10 @@ private fun WelcomeScreen(
                 Image(
                     painter = painterResource(id = R.drawable.ic_queerup_emblem_clean),
                     contentDescription = "QueerUp Logo",
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .size(88.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
+                        .size(100.dp)
+                        .clip(RoundedCornerShape(22.dp))
                 )
 
                 Spacer(modifier = Modifier.height(18.dp))

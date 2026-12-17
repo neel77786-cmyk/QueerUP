@@ -206,7 +206,7 @@ class QueerUpRepository(
                     snapshot.toObjects(
                         ChatRoom::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.lastUpdated?.seconds ?: 0L }
+                    ).sortedByDescending { it.lastUpdated?.toDate()?.time ?: System.currentTimeMillis() }
                 }
                 .catch { error ->
                     logStreamError(error, OperationType.LIST, path, uid)
@@ -711,6 +711,41 @@ class QueerUpRepository(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    suspend fun markMessagesRead(chatId: String, messageIds: List<String>) {
+        if (chatId.isBlank() || messageIds.isEmpty()) return
+        try {
+            val batch = db.batch()
+            val msgsRef = db.collection("chats").document(chatId).collection("messages")
+            messageIds.take(50).forEach { msgId ->
+                if (msgId.isNotBlank()) {
+                    batch.update(
+                        msgsRef.document(msgId),
+                        mapOf(
+                            "deliveredAt" to FieldValue.serverTimestamp(),
+                            "readAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+            batch.commit().await()
+        } catch (_: Exception) {}
+    }
+
+    suspend fun markRoomMessagesDelivered(chatId: String, myUid: String) {
+        if (chatId.isBlank() || myUid.isBlank()) return
+        try {
+            val msgsRef = db.collection("chats").document(chatId).collection("messages")
+            val snap = msgsRef.whereEqualTo("recipientUid", myUid).limit(20).get().await()
+            val undelivered = snap.documents.filter { it.getTimestamp("deliveredAt") == null }
+            if (undelivered.isEmpty()) return
+            val batch = db.batch()
+            undelivered.forEach { doc ->
+                batch.update(doc.reference, "deliveredAt", FieldValue.serverTimestamp())
+            }
+            batch.commit().await()
+        } catch (_: Exception) {}
     }
 
     suspend fun sendMessage(

@@ -86,6 +86,7 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  implementation("com.google.android.gms:play-services-ads:23.6.0")
   implementation("io.livekit:livekit-android:2.10.0")
   implementation("com.github.webrtc-sdk:android:104.5112.10")
   implementation(platform(libs.androidx.compose.bom))

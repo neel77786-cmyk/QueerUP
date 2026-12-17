@@ -35,7 +35,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -73,10 +75,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.auth.findActivity
+import com.example.data.DiscoveryProfile
 import com.example.data.SecretPhoto
 import com.example.data.UiState
 import com.example.ui.components.BeetrootCard
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.ProfileAvatar
 import com.example.ui.theme.VerifiedEmerald
 import com.example.util.ImageUtils
 import kotlinx.coroutines.launch
@@ -91,6 +95,10 @@ fun SecretSpaceScreen(
     onLockVault: () -> Unit,
     onUploadPhotoBase64: (String) -> Unit,
     onDeletePhoto: (String) -> Unit,
+    myProfile: DiscoveryProfile? = null,
+    onEditProfile: () -> Unit = {},
+    blockedProfiles: List<DiscoveryProfile> = emptyList(),
+    onUnblockUser: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -276,7 +284,9 @@ fun SecretSpaceScreen(
                         onValueChange = { if (it.length <= 24) newAlbumName = it },
                         label = { Text("Album Name") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
                     )
                 },
                 confirmButton = {
@@ -302,13 +312,167 @@ fun SecretSpaceScreen(
             )
         }
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            contentPadding = PaddingValues(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = modifier.fillMaxSize()
-        ) {
+        Column(modifier = modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                contentPadding = PaddingValues(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+            if (myProfile != null) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    BeetrootCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                ProfileAvatar(
+                                    initials = myProfile.initials.ifBlank { "QU" },
+                                    gradientIndex = myProfile.gradientIndex.toInt(),
+                                    avatarBase64 = myProfile.avatarBase64,
+                                    online = myProfile.online,
+                                    size = 68.dp,
+                                    cornerRadius = 18.dp
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${myProfile.displayName}, ${myProfile.age}",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "ID: ${myProfile.userIdTag}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.tertiary
+                                    )
+                                    Text(
+                                        text = listOf(
+                                            myProfile.lookingFor,
+                                            myProfile.playRole,
+                                            myProfile.height,
+                                            myProfile.bodyType,
+                                            myProfile.gender,
+                                            myProfile.relationshipStatus
+                                        ).filter { it.isNotBlank() }.joinToString(" • "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                            }
+                            if (myProfile.bio.isNotBlank()) {
+                                Text(
+                                    text = myProfile.bio,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Button(
+                                onClick = onEditProfile,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Edit Profile")
+                            }
+
+                            var showBlockedDialog by remember { mutableStateOf(false) }
+                            OutlinedButton(
+                                onClick = { showBlockedDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(42.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Block,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Blocked Users (${blockedProfiles.size})")
+                            }
+
+                            if (showBlockedDialog) {
+                                AlertDialog(
+                                    onDismissRequest = { showBlockedDialog = false },
+                                    title = { Text("Blocked Users (${blockedProfiles.size})") },
+                                    text = {
+                                        if (blockedProfiles.isEmpty()) {
+                                            Text("No blocked users yet.")
+                                        } else {
+                                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                blockedProfiles.forEach { blocked ->
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            modifier = Modifier.weight(1f)
+                                                        ) {
+                                                            ProfileAvatar(
+                                                                initials = blocked.initials.ifBlank { "QU" },
+                                                                gradientIndex = blocked.gradientIndex.toInt(),
+                                                                avatarBase64 = blocked.avatarBase64,
+                                                                online = null,
+                                                                size = 38.dp
+                                                            )
+                                                            Spacer(modifier = Modifier.width(10.dp))
+                                                            Column {
+                                                                Text(
+                                                                    text = blocked.displayName.ifBlank { "Member" },
+                                                                    style = MaterialTheme.typography.bodyMedium
+                                                                )
+                                                                if (blocked.userIdTag.isNotBlank()) {
+                                                                    Text(
+                                                                        text = blocked.userIdTag,
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                        TextButton(onClick = { onUnblockUser(blocked.userId) }) {
+                                                            Text("Unblock")
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = { showBlockedDialog = false }) {
+                                            Text("Close")
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             item(span = { GridItemSpan(maxLineSpan) }) {
                 BeetrootCard {
                     Column(
@@ -318,7 +482,9 @@ fun SecretSpaceScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -464,6 +630,23 @@ fun SecretSpaceScreen(
                     }
                 }
             }
+        }
+
+            // AdMob Test Banner Ad (flush above bottom navigation bar)
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    com.google.android.gms.ads.AdView(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        setAdSize(com.google.android.gms.ads.AdSize.BANNER)
+                        // Test Banner Unit ID (replace with your real Ad Unit ID later)
+                        adUnitId = "ca-app-pub-3940256099942544/6300978111"
+                        loadAd(com.google.android.gms.ads.AdRequest.Builder().build())
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            )
         }
     }
 }

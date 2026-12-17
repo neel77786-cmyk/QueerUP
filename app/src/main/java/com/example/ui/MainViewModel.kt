@@ -49,9 +49,14 @@ class QueerUpViewModel(
         repository.observeMyProfile(currentUserId)
             .toUiStateFlow("observeMyProfile")
 
+    private val _nearbyRefreshTrigger = MutableStateFlow(0L)
+    private val _isRefreshingNearby = MutableStateFlow(false)
+    val isRefreshingNearby: StateFlow<Boolean> = _isRefreshingNearby.asStateFlow()
+
     val allProfilesState: StateFlow<UiState<List<DiscoveryProfile>>> =
-        repository.observeDiscoverableProfiles()
-            .toUiStateFlow("observeDiscoverableProfiles")
+        _nearbyRefreshTrigger.flatMapLatest {
+            repository.observeDiscoverableProfiles()
+        }.toUiStateFlow("observeDiscoverableProfiles")
 
     val userSettingsState: StateFlow<UiState<UserAccountSettings?>> =
         repository.observeUserSettings(currentUserId)
@@ -86,6 +91,14 @@ class QueerUpViewModel(
                 val chatId = getChatRoomId(currentUserId, peerId)
                 repository.observeChatMessages(chatId, currentUserId)
                     .map<List<ChatMessage>, UiState<List<ChatMessage>>> { msgs ->
+                        val unreadIds = msgs.filter {
+                            it.senderUid != currentUserId && it.readAt == null && it.id.isNotBlank()
+                        }.map { it.id }
+                        if (unreadIds.isNotEmpty()) {
+                            viewModelScope.launch {
+                                repository.markMessagesRead(chatId, unreadIds)
+                            }
+                        }
                         if (msgs.size > 100) {
                             val toDelete = msgs.take(msgs.size - 100)
                             viewModelScope.launch {
@@ -165,7 +178,7 @@ class QueerUpViewModel(
     private var verificationCooldownJob: Job? = null
     private var secretLockTimerJob: Job? = null
     private var knownIncomingTapIds: Set<String>? = null
-    private var knownChatUpdates: Map<String, Long>? = null
+    private var knownChatUpdates: Map<String, Pair<Long, String>>? = null
 
     init {
         // Real-time incoming tap toast alerts
@@ -180,7 +193,15 @@ class QueerUpViewModel(
                         val added = state.data.filter { it.id !in prev }
                         knownIncomingTapIds = currentIds
                         added.firstOrNull()?.let { tap ->
-                            showNotification("New Tap Received", "${tap.fromName} sent you a Tap ♥")
+                            if (tap.fromName.endsWith("|VIEW")) {
+                                val viewerName = tap.fromName.removeSuffix("|VIEW").trim().ifEmpty { "Someone" }
+                                val viewerProfile = (allProfilesState.value as? UiState.Success)
+                                    ?.data?.firstOrNull { it.userId == tap.fromUid }
+                                val viewerId = viewerProfile?.userIdTag?.takeIf { it.isNotBlank() } ?: tap.fromUid.take(8)
+                                showNotification("Profile Viewed", "You viewed by $viewerName ($viewerId)")
+                            } else {
+                                showNotification("New Tap Received", "${tap.fromName} sent you a Tap ♥")
+                            }
                         }
                     }
                 }
@@ -191,19 +212,27 @@ class QueerUpViewModel(
         viewModelScope.launch {
             chatRoomsState.collect { state ->
                 if (state is UiState.Success) {
-                    val currentMap = state.data.associate { it.id to (it.lastUpdated?.seconds ?: 0L) }
+                    val currentMap = state.data.associate {
+                        it.id to ((it.lastUpdated?.toDate()?.time ?: 0L) to it.lastMessage)
+                    }
                     val prev = knownChatUpdates
                     if (prev == null) {
                         knownChatUpdates = currentMap
                     } else {
                         val updatedRoom = state.data.firstOrNull { room ->
-                            val prevSec = prev[room.id]
-                            val newSec = room.lastUpdated?.seconds ?: 0L
-                            room.lastSenderUid != currentUserId &&
-                                (prevSec == null || newSec > prevSec)
+                            val prevEntry = prev[room.id]
+                            val newMs = room.lastUpdated?.toDate()?.time ?: 0L
+                            room.lastSenderUid != currentUserId && (
+                                prevEntry == null ||
+                                    newMs > prevEntry.first ||
+                                    (newMs == prevEntry.first && room.lastMessage != prevEntry.second)
+                                )
                         }
                         knownChatUpdates = currentMap
                         if (updatedRoom != null) {
+                            viewModelScope.launch {
+                                repository.markRoomMessagesDelivered(updatedRoom.id, currentUserId)
+                            }
                             val peerUid = updatedRoom.participants.firstOrNull { it != currentUserId }
                             if (peerUid != null && _activeChatPeerId.value != peerUid) {
                                 val peerName = (allProfilesState.value as? UiState.Success)
@@ -259,7 +288,10 @@ class QueerUpViewModel(
             is UiState.Error -> UiState.Error(profilesState.message)
             is UiState.Success -> {
                 val hiddenIds = (settingsState as? UiState.Success)?.data?.hiddenUserIds?.toSet() ?: emptySet()
-                val tappedUids = (tapsState as? UiState.Success)?.data?.map { it.toUid }?.toSet() ?: emptySet()
+                val tappedUids = (tapsState as? UiState.Success)?.data
+                    ?.filter { !it.fromName.endsWith("|VIEW") }
+                    ?.map { it.toUid }
+                    ?.toSet() ?: emptySet()
 
                 val filtered = profilesState.data
                     .filter { it.userId != currentUserId && it.userId !in hiddenIds }
@@ -323,11 +355,15 @@ class QueerUpViewModel(
         _onlineOnly.value = false
         _ageFilter.value = AgeFilter.ALL
         _distanceFilter.value = DistanceFilter.ALL
-        val currentHidden = (userSettingsState.value as? UiState.Success)?.data?.hiddenUserIds ?: emptyList()
-        if (currentHidden.isNotEmpty()) {
-            viewModelScope.launch {
-                repository.updateSettings(hiddenUserIds = emptyList())
-            }
+    }
+
+    fun refreshNearby() {
+        if (_isRefreshingNearby.value) return
+        _isRefreshingNearby.value = true
+        _nearbyRefreshTrigger.value = System.currentTimeMillis()
+        viewModelScope.launch {
+            delay(700L)
+            _isRefreshingNearby.value = false
         }
     }
 
@@ -443,12 +479,26 @@ class QueerUpViewModel(
         val existingHidden = (userSettingsState.value as? UiState.Success)?.data?.hiddenUserIds ?: emptyList()
         if (targetUid in existingHidden) return
         viewModelScope.launch {
-            repository.updateSettings(hiddenUserIds = existingHidden + targetUid).onFailure {
-                _actionError.value = it.localizedMessage ?: "Failed to hide profile."
+            repository.updateSettings(hiddenUserIds = existingHidden + targetUid).onSuccess {
+                showNotification("User Blocked", "User has been added to your block list.")
+            }.onFailure {
+                _actionError.value = it.localizedMessage ?: "Failed to block user."
             }
         }
         if (_selectedProfileId.value == targetUid) {
             _selectedProfileId.value = null
+        }
+    }
+
+    fun unblockProfile(targetUid: String) {
+        val existingHidden = (userSettingsState.value as? UiState.Success)?.data?.hiddenUserIds ?: emptyList()
+        if (targetUid !in existingHidden) return
+        viewModelScope.launch {
+            repository.updateSettings(hiddenUserIds = existingHidden.filterNot { it == targetUid }).onSuccess {
+                showNotification("User Unblocked", "User has been removed from your block list.")
+            }.onFailure {
+                _actionError.value = it.localizedMessage ?: "Failed to unblock user."
+            }
         }
     }
 
