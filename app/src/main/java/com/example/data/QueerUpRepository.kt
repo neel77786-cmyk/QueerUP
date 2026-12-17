@@ -252,6 +252,25 @@ class QueerUpRepository(
 
     // --- Profile Mutations ---
 
+    suspend fun updateAvatarBase64(avatarBase64: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        return try {
+            require(avatarBase64.isNotBlank() && avatarBase64.length <= 300_000) { "Photo too large (max 300KB)." }
+            db.collection("profiles").document(uid)
+                .update(
+                    mapOf(
+                        "avatarBase64" to avatarBase64,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateShowDistance(showDistance: Boolean): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Must be signed in"))
@@ -323,10 +342,6 @@ class QueerUpRepository(
                     "relationshipStatus" to relationshipStatus.trim().take(30),
                     "initials" to initials,
                     "gradientIndex" to gradientIdx.toLong(),
-                    "height" to height.trim().take(20),
-                    "bodyType" to bodyType.trim().take(24),
-                    "gender" to gender.trim().take(24),
-                    "relationshipStatus" to relationshipStatus.trim().take(30),
                     "online" to online,
                     "discoverable" to discoverable,
                     "emailVerified" to alreadyVerified,

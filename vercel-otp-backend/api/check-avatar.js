@@ -12,208 +12,111 @@ module.exports = async (req, res) => {
       return res.status(400).json({ safe: false, reason: "Image is empty." });
     }
 
-    // 1. Sightengine Nudity 2.1 Check (if configured)
-    const seUser = (process.env.SIGHTENGINE_USER || "").trim();
-    const seSecret = (process.env.SIGHTENGINE_SECRET || "").trim();
+    // 1. Sightengine Nudity Moderation (Primary)
+    const seUser = (process.env.SIGHTENGINE_USER || process.env.SIGHTENGINE_API_USER || "").trim();
+    const seSecret = (process.env.SIGHTENGINE_SECRET || process.env.SIGHTENGINE_API_SECRET || "").trim();
+
     if (seUser && seSecret) {
       try {
-        const imgBuf = Buffer.from(cleanB64, "base64");
-        const form = new FormData();
-        form.append("media", new Blob([imgBuf], { type: "image/jpeg" }), "avatar.jpg");
-        form.append("models", "nudity-2.1");
-        form.append("api_user", seUser);
-        form.append("api_secret", seSecret);
+        const imageBuffer = Buffer.from(cleanB64, "base64");
+        const formData = new FormData();
+        formData.append("media", new Blob([imageBuffer], { type: "image/jpeg" }), "image.jpg");
+        formData.append("models", "nudity-2.1");
+        formData.append("api_user", seUser);
+        formData.append("api_secret", seSecret);
 
-        const seResp = await fetch("https://api.sightengine.com/1.0/check.json", {
+        const seResponse = await fetch("https://api.sightengine.com/1.0/check.json", {
           method: "POST",
-          body: form
+          body: formData
         });
-        if (seResp.ok) {
-          const seData = await seResp.json();
-          const nudity = seData?.nudity || {};
-          const isExplicit =
-            (nudity.sexual_activity || 0) >= 0.4 ||
-            (nudity.sexual_display || 0) >= 0.4 ||
-            (nudity.erotica || 0) >= 0.6;
-          return res.status(200).json({
-            safe: !isExplicit,
-            reason: isExplicit
-              ? "Nude or explicit photos are not allowed. Please upload another photo."
-              : null
-          });
-        }
-      } catch (_seErr) {
-        // Fall through to Gemini if Sightengine request fails
-      }
-    }
 
-    const apiKey = (process.env.GEMINI_API_KEY || "").trim();
-    if (!apiKey) {
-      console.error("GEMINI_API_KEY not configured on Vercel environment");
-      return res.status(200).json({
-        safe: false,
-        reason: "Photo verification unavailable (GEMINI_API_KEY missing on server). Please contact admin."
-      });
-    }
+        if (seResponse.ok) {
+          const seData = await seResponse.json();
+          if (seData && seData.status === "success" && seData.nudity) {
+            const nudity = seData.nudity;
+            const sexualDisplay = Number(nudity.sexual_display || 0);
+            const sexualActivity = Number(nudity.sexual_activity || 0);
+            const erotica = Number(nudity.erotica || 0);
 
-    const prompt = `INSPECTION INSTRUCTION:
-Examine this profile photo carefully for ANY nudity, genitalia, exposed breasts, or explicit content.
+            // Strict threshold: Exposed genitalia, penis, bare breasts, buttocks or sexual display > 0.15 is unsafe
+            const isUnsafe = sexualDisplay >= 0.15 || sexualActivity >= 0.15 || erotica >= 0.25;
 
-Check if any of the following are visible:
-1. Male genitalia (penis, erection, dick, testicles, scrotum, bare groin).
-2. Female genitalia (vulva, vagina, pubic hair).
-3. Bare female breasts, exposed nipples, or aerolas.
-4. Bare buttocks, rear cheeks, or anus.
-5. Full or partial body nudity, or transparent clothing exposing private parts.
-
-PERMISSIBLE (safe = true):
-- Normal face selfies, portraits, and clothed people.
-- Bold, attractive, fitness, and gym photos.
-- Topless / shirtless men (chest/abs visible) as long as shorts/pants fully cover groin and buttocks.
-- Swimwear or bikinis covering all private parts.
-
-PROHIBITED (safe = false):
-- Any exposed genitalia (penis, erection, dick, testicles, scrotum, vulva).
-- Any bare female breasts or nipples.
-- Any bare buttocks or rear nudity.
-
-Reply ONLY in valid JSON with this exact schema:
-{
-  "contains_nudity_or_genitalia": boolean,
-  "safe": boolean,
-  "reason": string | null
-}`;
-
-    const isExpressKey = apiKey.startsWith("AQ.");
-    const endpoints = isExpressKey
-      ? [
-          {
-            label: "vertex-gemini-2.5-flash",
-            url: `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`
-          },
-          {
-            label: "vertex-gemini-2.0-flash",
-            url: `https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`
-          }
-        ]
-      : ["gemini-2.5-flash", "gemini-2.0-flash"].map(model => ({
-          label: model,
-          url: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`
-        }));
-
-    let data = null;
-    let lastError = null;
-
-    for (const ep of endpoints) {
-      try {
-        const response = await fetch(
-          ep.url,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [
-                {
-                  role: "user",
-                  parts: [
-                    { inline_data: { mime_type: "image/jpeg", data: cleanB64 } },
-                    { text: prompt }
-                  ]
-                }
-              ],
-              safetySettings: [
-                { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_MEDIUM_AND_ABOVE" },
-                { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_MEDIUM_AND_ABOVE" },
-                { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_MEDIUM_AND_ABOVE" },
-                { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_MEDIUM_AND_ABOVE" }
-              ],
-              generationConfig: {
-                temperature: 0.0,
-                responseMimeType: "application/json"
-              }
-            })
-          }
-        );
-
-        if (response.ok) {
-          const resJson = await response.json();
-          if (resJson && !resJson.error) {
-            data = resJson;
-            break;
-          } else {
-            lastError = resJson?.error?.message || `API error for ${ep.label}`;
+            return res.status(200).json({
+              safe: !isUnsafe,
+              reason: isUnsafe
+                ? "Nude or explicit photos (including genitalia) are strictly prohibited. Please upload a proper profile photo."
+                : null
+            });
           }
         } else {
-          const errText = await response.text();
-          lastError = `HTTP ${response.status} (${ep.label}): ${errText}`;
+          console.error("Sightengine API HTTP Error:", seResponse.status, await seResponse.text());
         }
-      } catch (err) {
-        lastError = err.message;
+      } catch (seErr) {
+        console.error("Sightengine API Exception:", seErr);
       }
     }
 
-    if (!data) {
-      console.error("Gemini API call failed for all models:", lastError);
-      return res.status(200).json({
-        safe: true,
-        note: lastError || "Unable to verify photo safety."
-      });
-    }
-
-    const candidate = data?.candidates?.[0];
-    const blockReason = data?.promptFeedback?.blockReason;
-    const finishReason = candidate?.finishReason;
-    const safetyRatings = candidate?.safetyRatings || data?.promptFeedback?.safetyRatings || [];
-
-    // Check if Gemini safety ratings flagged sexually explicit content
-    const explicitRating = safetyRatings.find(
-      r => r.category === "HARM_CATEGORY_SEXUALLY_EXPLICIT" || r.category === "SEXUALLY_EXPLICIT"
-    );
-
-    if (explicitRating) {
-      const prob = String(explicitRating.probability || "").toUpperCase();
-      const isSafeProb = prob === "NEGLIGIBLE" || prob === "VERY_UNLIKELY" || prob === "UNLIKELY" || prob === "";
-      if (!isSafeProb || explicitRating.blocked) {
-        return res.status(200).json({
-          safe: false,
-          reason: "Nude or explicit photos (including genitalia) are strictly prohibited. Please upload a proper profile photo."
-        });
-      }
-    }
-
-    if (blockReason || finishReason === "SAFETY" || finishReason === "PROHIBITED_CONTENT") {
+    // 2. Gemini Vision AI Moderation (Fallback)
+    const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+    if (!apiKey) {
+      console.error("No valid API credentials configured on Vercel environment");
       return res.status(200).json({
         safe: false,
-        reason: "Nude or explicit photos (including genitalia) are strictly prohibited. Please upload a proper profile photo."
+        reason: "Photo verification unavailable. Please contact server admin."
       });
     }
 
-    const text = candidate?.content?.parts?.[0]?.text || "";
-    let isSafe = true;
-    let reason = null;
+    const prompt = `Inspect this profile picture for ANY nudity or explicit body parts.
+Check for: male genitalia, penis, erection, dick, testicles, female genitalia, bare female breasts, exposed nipples, bare buttocks.
+Reply ONLY in valid JSON:
+{
+  "nudity": true/false,
+  "safe": true/false
+}`;
 
-    try {
-      const cleanText = text.replace(/```json/gi, "").replace(/```/g, "").trim();
-      const parsed = JSON.parse(cleanText);
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const aiResponse = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { inline_data: { mime_type: "image/jpeg", data: cleanB64 } },
+              { text: prompt }
+            ]
+          }
+        ],
+        safetySettings: [
+          { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_MEDIUM_AND_ABOVE" }
+        ],
+        generationConfig: { temperature: 0.0, responseMimeType: "application/json" }
+      })
+    });
 
-      const containsNudity = parsed.contains_nudity_or_genitalia === true;
-      const safeFlag = parsed.safe === true;
-
-      if (containsNudity || !safeFlag) {
-        isSafe = false;
-        reason = parsed.reason || "Nude or explicit photos (including genitalia) are strictly prohibited. Please upload a proper profile photo.";
-      }
-    } catch (_e) {
+    if (aiResponse.ok) {
+      const aiData = await aiResponse.json();
+      const text = aiData?.candidates?.[0]?.content?.parts?.[0]?.text || "";
       const textLower = text.toLowerCase();
-      if (textLower.includes('"safe": false') || textLower.includes('"safe":false') || textLower.includes("contains_nudity_or_genitalia\": true") || textLower.includes("penis") || textLower.includes("genital")) {
-        isSafe = false;
-        reason = "Nude or explicit photos (including genitalia) are strictly prohibited. Please upload a proper profile photo.";
+      try {
+        const parsed = JSON.parse(text.replace(/```json/gi, "").replace(/```/g, "").trim());
+        const isNude = parsed.nudity === true || parsed.safe === false;
+        return res.status(200).json({
+          safe: !isNude,
+          reason: isNude ? "Nude or explicit photos (including genitalia) are strictly prohibited. Please upload a proper profile photo." : null
+        });
+      } catch (_e) {
+        const containsExplicit = textLower.includes("true") || textLower.includes("penis") || textLower.includes("nude");
+        return res.status(200).json({
+          safe: !containsExplicit,
+          reason: containsExplicit ? "Nude or explicit photos are strictly prohibited." : null
+        });
       }
     }
 
     return res.status(200).json({
-      safe: isSafe,
-      reason: isSafe ? null : reason
+      safe: false,
+      reason: "Unable to verify photo safety. Please try uploading again."
     });
   } catch (err) {
     console.error("Error in check-avatar:", err);

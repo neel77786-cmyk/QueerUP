@@ -460,25 +460,14 @@ class QueerUpViewModel(
     }
 
     fun updateProfileAvatar(avatarBase64: String) {
-        val current = myProfileState.value.let { (it as? UiState.Success)?.data } ?: return
         viewModelScope.launch {
             val (isSafe, reason) = com.example.auth.VercelOtpService.checkProfileAvatar(avatarBase64)
             if (!isSafe) {
                 _actionError.value = reason ?: "Nude or explicit photos are not allowed. Please upload another photo."
                 return@launch
             }
-            repository.saveProfile(
-                displayName = current.displayName,
-                age = current.age.toInt(),
-                bio = current.bio,
-                lookingFor = current.lookingFor,
-                playRole = current.playRole,
-                online = current.online,
-                discoverable = current.discoverable,
-                avatarBase64 = avatarBase64,
-                location = myLocation.value,
-                userIdTag = current.userIdTag
-            ).onFailure { _actionError.value = it.localizedMessage ?: "Failed to update profile photo." }
+            repository.updateAvatarBase64(avatarBase64)
+                .onFailure { _actionError.value = it.localizedMessage ?: "Failed to update profile photo." }
         }
     }
 
