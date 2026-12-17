@@ -56,17 +56,24 @@ import com.example.data.ChatMessage
 import com.example.data.DiscoveryProfile
 import com.example.data.UiState
 import com.example.ui.components.ProfileAvatar
+import io.livekit.android.ConnectOptions
 import io.livekit.android.LiveKit
+import io.livekit.android.RoomOptions
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.renderer.TextureViewRenderer
 import io.livekit.android.room.Room
+import io.livekit.android.room.participant.VideoTrackPublishDefaults
 import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoPreset169
 import io.livekit.android.room.track.VideoTrack
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import livekit.org.webrtc.RendererCommon
+import livekit.org.webrtc.RtpParameters
 import java.util.Locale
 
 @Composable
@@ -114,7 +121,22 @@ fun VideoCallScreen(
     var callSeconds by remember(callId, isCallConnected) { mutableIntStateOf(0) }
 
     val room: Room = remember(callId) {
-        LiveKit.create(context.applicationContext)
+        LiveKit.create(
+            appContext = context.applicationContext,
+            options = RoomOptions(
+                adaptiveStream = true,
+                dynacast = true,
+                videoTrackCaptureDefaults = LocalVideoTrackOptions(
+                    position = CameraPosition.FRONT,
+                    captureParams = VideoPreset169.H720.capture
+                ),
+                videoTrackPublishDefaults = VideoTrackPublishDefaults(
+                    videoEncoding = VideoPreset169.H720.encoding,
+                    simulcast = true,
+                    degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+                )
+            )
+        )
     }
 
     DisposableEffect(room) {
@@ -179,11 +201,28 @@ fun VideoCallScreen(
                 identity = currentUserId.ifBlank { "user_${System.currentTimeMillis()}" },
                 participantName = currentUserId
             )
-            room.connect(BuildConfig.LIVEKIT_URL, token)
+            room.connect(
+                url = BuildConfig.LIVEKIT_URL,
+                token = token,
+                options = ConnectOptions(
+                    autoSubscribe = true,
+                    audio = !isMicMuted,
+                    video = !isCameraOff
+                )
+            )
 
-            room.localParticipant.setMicrophoneEnabled(!isMicMuted)
-            room.localParticipant.setCameraEnabled(!isCameraOff)
-            localVideoTrack = room.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack
+            // Ensure mic and camera are enabled in parallel for minimal startup latency
+            coroutineScope {
+                launch {
+                    try { room.localParticipant.setMicrophoneEnabled(!isMicMuted) } catch (_: Exception) {}
+                }
+                launch {
+                    try {
+                        room.localParticipant.setCameraEnabled(!isCameraOff)
+                        localVideoTrack = room.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack
+                    } catch (_: Exception) {}
+                }
+            }
 
             // Check if the peer already joined and published a video track before us
             val existingRemoteVideo = room.remoteParticipants.values
@@ -257,15 +296,13 @@ fun VideoCallScreen(
         modifier = modifier.fillMaxSize()
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Full-screen Remote Video View
-            if (remoteVideoTrack != null) {
-                LiveKitVideoView(
-                    room = room,
-                    videoTrack = remoteVideoTrack,
-                    mirror = false,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            // Full-screen Remote Video View (always mounted so TextureView surface is pre-warmed)
+            LiveKitVideoView(
+                room = room,
+                videoTrack = remoteVideoTrack,
+                mirror = false,
+                modifier = Modifier.fillMaxSize()
+            )
 
             // Local PiP View (Top-Right)
             if (!isCameraOff && localVideoTrack != null) {
