@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MarkEmailRead
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,6 +49,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -66,6 +68,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AgeFilter
+import com.example.data.DiscoveryProfile
 import com.example.data.DistanceFilter
 import com.example.data.ThemeMode
 import com.example.data.UnitSystem
@@ -81,6 +84,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 @Composable
 fun SettingsScreen(
     userIdTag: String,
+    authUid: String = "",
     displayName: String = "",
     bio: String = "",
     lookingFor: String = "",
@@ -105,6 +109,11 @@ fun SettingsScreen(
     onDiscoverableChange: (Boolean) -> Unit,
     onSignOut: () -> Unit,
     onBack: () -> Unit,
+    blockedProfiles: List<DiscoveryProfile> = emptyList(),
+    onUnblockUser: (String) -> Unit = {},
+    isAdmin: Boolean = false,
+    pendingReportCount: Int = 0,
+    onOpenAdminModeration: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -522,7 +531,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Your Unique QueerUp ID",
                                 style = MaterialTheme.typography.labelMedium,
@@ -533,6 +542,13 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.tertiary
                             )
+                            if (authUid.isNotBlank()) {
+                                Text(
+                                    text = "Auth UID: $authUid",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         IconButton(
                             onClick = {
@@ -576,6 +592,158 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(stringResource(R.string.sign_out))
+                    }
+                }
+            }
+
+            // Blocked Users Management
+            var showBlockedUsersDialog by remember { mutableStateOf(false) }
+            BeetrootCard(
+                onClick = { showBlockedUsersDialog = true },
+                modifier = Modifier.testTag("settings_blocked_users_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Block,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                        Column {
+                            Text(
+                                text = "Blocked Users (${blockedProfiles.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "View and unblock users you have blocked",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Manage",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            if (showBlockedUsersDialog) {
+                AlertDialog(
+                    onDismissRequest = { showBlockedUsersDialog = false },
+                    title = { Text("Blocked Users (${blockedProfiles.size})") },
+                    text = {
+                        if (blockedProfiles.isEmpty()) {
+                            Text("You have not blocked any users.")
+                        } else {
+                            Column(
+                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                blockedProfiles.forEach { blocked ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            ProfileAvatar(
+                                                initials = blocked.initials.ifBlank { "QU" },
+                                                gradientIndex = blocked.gradientIndex.toInt(),
+                                                avatarBase64 = blocked.avatarBase64,
+                                                online = null,
+                                                size = 38.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column {
+                                                Text(
+                                                    text = blocked.displayName.ifBlank { "Member" },
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                                if (blocked.userIdTag.isNotBlank()) {
+                                                    Text(
+                                                        text = blocked.userIdTag,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        TextButton(onClick = { onUnblockUser(blocked.userId) }) {
+                                            Text("Unblock")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showBlockedUsersDialog = false }) {
+                            Text("Close")
+                        }
+                    }
+                )
+            }
+
+            if (isAdmin) {
+                BeetrootCard(
+                    onClick = onOpenAdminModeration,
+                    modifier = Modifier.testTag("settings_admin_moderation_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Shield,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary
+                            )
+                            Column {
+                                Text(
+                                    text = if (pendingReportCount > 0) {
+                                        "Admin Report Moderation ($pendingReportCount Pending)"
+                                    } else {
+                                        "Admin Report Moderation"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Review user reports, suspend or ban accounts",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Open",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
                     }
                 }
             }

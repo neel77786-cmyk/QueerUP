@@ -188,4 +188,41 @@ object VercelOtpService {
             false to "Could not connect to photo verification server. Please check internet connection."
         }
     }
+
+    suspend fun sendReportAlert(
+        reportId: String,
+        reportedUserId: String,
+        reportedDisplayName: String,
+        reportedUserTag: String,
+        reportReason: String,
+        optionalDescription: String,
+        baseUrl: String = DEFAULT_BASE_URL
+    ) = withContext(Dispatchers.IO) {
+        try {
+            val cleanBase = baseUrl.trimEnd('/')
+            val url = URL("$cleanBase/api/report-alert")
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+            }
+
+            val payload = JSONObject().apply {
+                put("reportId", reportId)
+                put("reportedUserId", reportedUserId)
+                put("reportedDisplayName", reportedDisplayName)
+                put("reportedUserTag", reportedUserTag)
+                put("reportReason", reportReason)
+                put("optionalDescription", optionalDescription)
+            }.toString()
+            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            Log.d(TAG, "sendReportAlert HTTP $code")
+        } catch (e: Exception) {
+            Log.w(TAG, "sendReportAlert failed (non-fatal)", e)
+        }
+    }
 }

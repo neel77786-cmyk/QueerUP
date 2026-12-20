@@ -858,6 +858,188 @@ class QueerUpRepository(
         }
     }
 
+    // --- Block, Report & Admin Moderation ---
+
+    suspend fun blockUser(targetUid: String, updatedHiddenList: List<String>): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        if (targetUid.isBlank() || targetUid == uid) {
+            return Result.failure(IllegalArgumentException("Cannot block yourself."))
+        }
+        val blockId = "${uid}_${targetUid}"
+        val blockRef = db.collection("blocks").document(blockId)
+        return try {
+            blockRef.set(
+                mapOf(
+                    "blockerUid" to uid,
+                    "blockedUid" to targetUid,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            updateSettings(hiddenUserIds = updatedHiddenList)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, blockRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unblockUser(targetUid: String, updatedHiddenList: List<String>): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        if (targetUid.isBlank() || targetUid == uid) {
+            return Result.failure(IllegalArgumentException("Invalid user."))
+        }
+        val blockId = "${uid}_${targetUid}"
+        val blockRef = db.collection("blocks").document(blockId)
+        return try {
+            try {
+                blockRef.delete().await()
+            } catch (_: Exception) {}
+            updateSettings(hiddenUserIds = updatedHiddenList)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, blockRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitReport(
+        reportedProfile: DiscoveryProfile,
+        reason: ReportReason,
+        optionalDescription: String
+    ): Result<String> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        val targetUid = reportedProfile.userId
+        if (targetUid.isBlank() || targetUid == uid) {
+            return Result.failure(IllegalArgumentException("You cannot report yourself."))
+        }
+        val reportRef = db.collection("reports").document()
+        val reportId = reportRef.id
+        return try {
+            val snapshot = mapOf(
+                "userId" to reportedProfile.userId,
+                "userIdTag" to reportedProfile.userIdTag,
+                "displayName" to reportedProfile.displayName,
+                "age" to reportedProfile.age,
+                "bio" to reportedProfile.bio.take(160),
+                "lookingFor" to reportedProfile.lookingFor,
+                "playRole" to reportedProfile.playRole,
+                "emailVerified" to reportedProfile.emailVerified,
+                "moderationStatus" to reportedProfile.moderationStatus
+            )
+            val payload = mapOf(
+                "reportId" to reportId,
+                "reporterUserId" to uid,
+                "reportedUserId" to targetUid,
+                "reportReason" to reason.label,
+                "optionalDescription" to optionalDescription.trim().take(1000),
+                "reportedProfileSnapshot" to snapshot,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "status" to "pending",
+                "adminAction" to "none",
+                "adminNotes" to ""
+            )
+            reportRef.set(payload).await()
+            Result.success(reportId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, reportRef.path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeIsAdmin(userId: String): Flow<Boolean> = flow {
+        val user = auth.currentUser
+        if (user == null || user.uid != userId) {
+            emit(false)
+            return@flow
+        }
+        val tokenClaim = try {
+            user.getIdToken(false).await().claims["admin"] == true
+        } catch (_: Exception) {
+            false
+        }
+        if (tokenClaim) {
+            emit(true)
+            return@flow
+        }
+        emitAll(
+            db.collection("admins").document(user.uid)
+                .snapshots()
+                .map { it.exists() }
+                .catch { emit(false) }
+        )
+    }
+
+    fun observeAdminReports(): Flow<List<UserReport>> = flow {
+        val uid = requireUserId()
+        val path = "reports"
+        emitAll(
+            db.collection("reports")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        UserReport::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    logStreamError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun updateReportModeration(
+        reportId: String,
+        status: String,
+        adminAction: String,
+        adminNotes: String,
+        reportedUserId: String? = null
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        val reportRef = db.collection("reports").document(reportId)
+        return try {
+            val batch = db.batch()
+            batch.update(
+                reportRef,
+                mapOf(
+                    "status" to status,
+                    "adminAction" to adminAction,
+                    "adminNotes" to adminNotes.trim().take(1000),
+                    "reviewedAt" to FieldValue.serverTimestamp(),
+                    "reviewedBy" to uid
+                )
+            )
+            if ((adminAction == "suspended" || adminAction == "banned") && !reportedUserId.isNullOrBlank()) {
+                val profileRef = db.collection("profiles").document(reportedUserId)
+                batch.update(
+                    profileRef,
+                    mapOf(
+                        "moderationStatus" to adminAction,
+                        "discoverable" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else if (adminAction == "none" && status == "resolved" && !reportedUserId.isNullOrBlank()) {
+                // Keep profile active unless explicitly suspended/banned
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, reportRef.path)
+            Result.failure(e)
+        }
+    }
+
     private fun logStreamError(error: Throwable, op: OperationType, path: String, expectedUid: String) {
         val firestoreError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()

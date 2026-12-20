@@ -81,6 +81,7 @@ data class DiscoveryProfile(
     val discoverable: Boolean = true,
     val showDistance: Boolean = true,
     val emailVerified: Boolean = false,
+    val moderationStatus: String = "active",
     val latitude: Double? = null,
     val longitude: Double? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -171,6 +172,35 @@ data class InAppNotification(
     val id: Long,
     val title: String,
     val body: String
+)
+
+enum class ReportReason(val label: String) {
+    SPAM_OR_SCAM("Spam or Scam"),
+    HARASSMENT_OR_BULLYING("Harassment or Bullying"),
+    FAKE_PROFILE("Fake Profile or Impersonation"),
+    INAPPROPRIATE_PHOTO("Inappropriate or Nude Profile Photo"),
+    HATE_SPEECH("Hate Speech or Abusive Language"),
+    THREATS_OR_BLACKMAIL("Threats or Blackmail"),
+    UNDERAGE_USER("Underage User or Suspected Minor"),
+    OTHER("Other")
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserReport(
+    @DocumentId val id: String = "",
+    val reportId: String = "",
+    val reporterUserId: String = "",
+    val reportedUserId: String = "",
+    val reportReason: String = "",
+    val optionalDescription: String = "",
+    val reportedProfileSnapshot: Map<String, Any?> = emptyMap(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    val status: String = "pending",
+    val adminAction: String = "none",
+    val adminNotes: String = "",
+    val reviewedAt: Timestamp? = null,
+    val reviewedBy: String = ""
 )
 
 fun generateUserTag(uid: String): String {

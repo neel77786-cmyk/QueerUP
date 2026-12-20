@@ -29,6 +29,18 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isSignedIn() && (
+        ('admin' in request.auth.token && request.auth.token.admin == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isBlockedPair(uidA, uidB) {
+      return exists(/databases/$(database)/documents/blocks/$(uidA + '_' + uidB)) ||
+             exists(/databases/$(database)/documents/blocks/$(uidB + '_' + uidA));
+    }
+
     // --- Validation Blueprints ---
 
     function isValidProfile(data) {
@@ -46,6 +58,7 @@ service cloud.firestore {
              data.discoverable is bool &&
              (!('showDistance' in data) || data.showDistance is bool) &&
              (!('emailVerified' in data) || data.emailVerified is bool) &&
+             (!('moderationStatus' in data) || (data.moderationStatus is string && data.moderationStatus in ['active', 'suspended', 'banned'])) &&
              (!('latitude' in data) || (data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0)) &&
              (!('longitude' in data) || (data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0));
     }
@@ -99,10 +112,31 @@ service cloud.firestore {
              (!('locationDetail' in data) || (data.locationDetail is string && data.locationDetail.size() <= 200));
     }
 
+    function isValidReport(data) {
+      return data.reportId is string && isValidId(data.reportId) &&
+             data.reporterUserId is string && isValidId(data.reporterUserId) &&
+             data.reportedUserId is string && isValidId(data.reportedUserId) &&
+             data.reportReason is string &&
+             data.reportReason in [
+               'Spam or Scam',
+               'Harassment or Bullying',
+               'Fake Profile or Impersonation',
+               'Inappropriate or Nude Profile Photo',
+               'Hate Speech or Abusive Language',
+               'Threats or Blackmail',
+               'Underage User or Suspected Minor',
+               'Other'
+             ] &&
+             (!('optionalDescription' in data) || (data.optionalDescription is string && data.optionalDescription.size() <= 1000)) &&
+             data.reportedProfileSnapshot is map &&
+             data.status is string &&
+             data.adminAction is string;
+    }
+
     // --- 1. Public Discovery Profiles (Zero PII) ---
     match /profiles/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || existing().discoverable == true);
-      allow list: if isSignedIn() && resource.data.discoverable == true;
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin() || existing().discoverable == true);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.discoverable == true);
 
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
@@ -113,13 +147,19 @@ service cloud.firestore {
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        isValidProfile(incoming());
 
-      allow update: if isOwner(userId) &&
+      allow update: if (isOwner(userId) &&
                        isValidId(userId) &&
                        isValidProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['userIdTag', 'displayName', 'age', 'bio', 'lookingFor', 'playRole', 'height', 'bodyType', 'gender', 'relationshipStatus', 'initials', 'gradientIndex', 'avatarBase64', 'online', 'discoverable', 'showDistance', 'emailVerified', 'latitude', 'longitude', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['userIdTag', 'displayName', 'age', 'bio', 'lookingFor', 'playRole', 'height', 'bodyType', 'gender', 'relationshipStatus', 'initials', 'gradientIndex', 'avatarBase64', 'online', 'discoverable', 'showDistance', 'emailVerified', 'latitude', 'longitude', 'updatedAt'])) ||
+                       (isAdmin() &&
+                        isValidId(userId) &&
+                        incoming().userId == existing().userId &&
+                        incoming().createdAt == existing().createdAt &&
+                        incoming().diff(existing()).affectedKeys().hasOnly(['moderationStatus', 'discoverable', 'updatedAt']) &&
+                        (!('moderationStatus' in incoming()) || incoming().moderationStatus in ['active', 'suspended', 'banned']));
 
       allow delete: if isOwner(userId) && isValidId(userId);
     }
@@ -180,7 +220,8 @@ service cloud.firestore {
                        incoming().keys().hasAll(['fromUid', 'fromName', 'toUid', 'createdAt']) &&
                        incoming().keys().hasOnly(['fromUid', 'fromName', 'toUid', 'createdAt']) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
-                       exists(/databases/$(database)/documents/profiles/$(incoming().toUid));
+                       exists(/databases/$(database)/documents/profiles/$(incoming().toUid)) &&
+                       !isBlockedPair(request.auth.uid, incoming().toUid);
 
       allow update: if false;
       allow delete: if isSignedIn() && isValidId(tapId) && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
@@ -195,14 +236,16 @@ service cloud.firestore {
                        isValidId(chatId) &&
                        isValidChatRoom(incoming()) &&
                        (request.auth.uid in incoming().participants) &&
-                       incoming().lastSenderUid == request.auth.uid;
+                       incoming().lastSenderUid == request.auth.uid &&
+                       !isBlockedPair(incoming().participants[0], incoming().participants[1]);
 
       allow update: if isSignedIn() &&
                        isValidId(chatId) &&
                        (request.auth.uid in existing().participants) &&
                        isValidChatRoom(incoming()) &&
                        incoming().participants == existing().participants &&
-                       incoming().lastSenderUid == request.auth.uid;
+                       incoming().lastSenderUid == request.auth.uid &&
+                       !isBlockedPair(existing().participants[0], existing().participants[1]);
 
       allow delete: if false;
 
@@ -215,7 +258,8 @@ service cloud.firestore {
                          isValidId(messageId) &&
                          isValidChatMessage(incoming()) &&
                          incoming().senderUid == request.auth.uid &&
-                         (request.auth.uid in incoming().participants);
+                         (request.auth.uid in incoming().participants) &&
+                         !isBlockedPair(incoming().senderUid, incoming().recipientUid);
 
         allow update: if isSignedIn() &&
                          isValidId(chatId) &&
@@ -231,6 +275,60 @@ service cloud.firestore {
                          resource != null &&
                          (request.auth.uid in resource.data.participants);
       }
+    }
+
+    // --- 6. Mutual Block Records (Owner-Only Read/Write, Server-Enforced in Chats/Taps) ---
+    match /blocks/{blockId} {
+      allow get: if isSignedIn() && isValidId(blockId) && (resource == null || existing().blockerUid == request.auth.uid);
+      allow list: if isSignedIn() && resource.data.blockerUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(blockId) &&
+                       incoming().blockerUid == request.auth.uid &&
+                       incoming().blockedUid is string &&
+                       isValidId(incoming().blockedUid) &&
+                       incoming().blockedUid != request.auth.uid &&
+                       blockId == (request.auth.uid + '_' + incoming().blockedUid) &&
+                       incoming().keys().hasAll(['blockerUid', 'blockedUid', 'createdAt']) &&
+                       incoming().keys().hasOnly(['blockerUid', 'blockedUid', 'createdAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(blockId) && existing().blockerUid == request.auth.uid;
+    }
+
+    // --- 7. Authorized Admin Registry (Managed Only via Firebase Console / Admin SDK) ---
+    match /admins/{adminId} {
+      allow get: if isOwner(adminId) && isValidId(adminId);
+      allow list, create, update, delete: if false;
+    }
+
+    // --- 8. User Reports (Write-Once by Reporter, Read/Moderated Only by Verified Admins) ---
+    match /reports/{reportId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       isValidReport(incoming()) &&
+                       incoming().reportId == reportId &&
+                       incoming().reporterUserId == request.auth.uid &&
+                       incoming().reportedUserId != request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       incoming().adminAction == 'none' &&
+                       incoming().keys().hasAll(['reportId', 'reporterUserId', 'reportedUserId', 'reportReason', 'optionalDescription', 'reportedProfileSnapshot', 'createdAt', 'status', 'adminAction', 'adminNotes']) &&
+                       incoming().keys().hasOnly(['reportId', 'reporterUserId', 'reportedUserId', 'reportReason', 'optionalDescription', 'reportedProfileSnapshot', 'createdAt', 'status', 'adminAction', 'adminNotes']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+      allow update: if isAdmin() &&
+                       isValidId(reportId) &&
+                       incoming().reportId == existing().reportId &&
+                       incoming().reporterUserId == existing().reporterUserId &&
+                       incoming().reportedUserId == existing().reportedUserId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminAction', 'adminNotes', 'reviewedAt', 'reviewedBy']) &&
+                       incoming().status in ['pending', 'reviewed', 'resolved'] &&
+                       incoming().adminAction in ['none', 'warned', 'suspended', 'banned', 'dismissed'];
+
+      allow delete: if false;
     }
   }
 }

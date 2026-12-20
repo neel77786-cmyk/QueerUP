@@ -49,6 +49,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Check
@@ -59,10 +60,13 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -135,6 +139,8 @@ fun ChatScreen(
     onDeleteMessageForEveryone: (String) -> Unit = {},
     secretPhotos: List<com.example.data.SecretPhoto> = emptyList(),
     onStartVideoCall: (String, Boolean) -> Unit = { _, _ -> },
+    isBlocked: Boolean = false,
+    onBlockUser: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -428,31 +434,70 @@ fun ChatScreen(
                 },
                 actions = {
                     if (peerProfile != null) {
-                        IconButton(
-                            onClick = {
-                                val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                                val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                                if (hasCam && hasMic) {
-                                    val newCallId = "${currentUserId}_${System.currentTimeMillis()}"
-                                    onSendText("CALL_INVITE|$newCallId|${peerProfile?.displayName ?: "Member"}|${System.currentTimeMillis()}")
-                                    onStartVideoCall(newCallId, true)
-                                } else {
-                                    callPermissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
-                                }
-                            },
-                            modifier = Modifier.testTag("chat_video_call_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Videocam,
-                                contentDescription = "Video Call",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                        if (!isBlocked) {
+                            IconButton(
+                                onClick = {
+                                    val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                                    val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                    if (hasCam && hasMic) {
+                                        val newCallId = "${currentUserId}_${System.currentTimeMillis()}"
+                                        onSendText("CALL_INVITE|$newCallId|${peerProfile?.displayName ?: "Member"}|${System.currentTimeMillis()}")
+                                        onStartVideoCall(newCallId, true)
+                                    } else {
+                                        callPermissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+                                    }
+                                },
+                                modifier = Modifier.testTag("chat_video_call_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Videocam,
+                                    contentDescription = "Video Call",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                         TextButton(
                             onClick = onViewProfile,
                             modifier = Modifier.testTag("chat_view_profile_button")
                         ) {
                             Text("Profile")
+                        }
+                        var showChatMoreMenu by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(
+                                onClick = { showChatMoreMenu = true },
+                                modifier = Modifier.testTag("chat_more_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "Chat options"
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showChatMoreMenu,
+                                onDismissRequest = { showChatMoreMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (isBlocked) "User Blocked" else "Block User",
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Block,
+                                            contentDescription = "Block User",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    enabled = !isBlocked,
+                                    onClick = {
+                                        showChatMoreMenu = false
+                                        onBlockUser()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -468,6 +513,16 @@ fun ChatScreen(
                     .navigationBarsPadding()
                     .imePadding()
             ) {
+                if (isBlocked) {
+                    Text(
+                        text = "You blocked this user. Unblock in Settings to send messages or start a call.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    )
+                } else {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     if (replyingToMessage != null) {
                         val replyTarget = replyingToMessage!!
@@ -771,6 +826,7 @@ fun ChatScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }

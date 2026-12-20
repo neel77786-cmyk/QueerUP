@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MarkEmailRead
@@ -99,6 +100,7 @@ fun ProfileDetailDialog(
     onToggleTap: () -> Unit,
     onOpenChat: () -> Unit,
     onHideProfile: () -> Unit,
+    onReportProfile: () -> Unit = {},
     onQuickSendMessage: (String) -> Unit
 ) {
     val distanceMeters = computeDistanceMeters(myLocation, profile.latitude, profile.longitude)
@@ -233,6 +235,20 @@ fun ProfileDetailDialog(
                                             onClick = {
                                                 showMoreMenu = false
                                                 onHideProfile()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Report User") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Default.Flag,
+                                                    contentDescription = "Report User",
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            },
+                                            onClick = {
+                                                showMoreMenu = false
+                                                onReportProfile()
                                             }
                                         )
                                     }

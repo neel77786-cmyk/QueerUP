@@ -11,12 +11,14 @@ import com.example.data.DistanceFilter
 import com.example.data.InAppNotification
 import com.example.data.LocationCoords
 import com.example.data.QueerUpRepository
+import com.example.data.ReportReason
 import com.example.data.SecretPhoto
 import com.example.data.TapRecord
 import com.example.data.ThemeMode
 import com.example.data.UiState
 import com.example.data.UnitSystem
 import com.example.data.UserAccountSettings
+import com.example.data.UserReport
 import com.example.data.computeDistanceMeters
 import com.example.data.getChatRoomId
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -172,6 +174,25 @@ class QueerUpViewModel(
         val successMessage: String? = null
     )
 
+    val isAdmin: StateFlow<Boolean> =
+        repository.observeIsAdmin(currentUserId)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = false
+            )
+
+    val adminReportsState: StateFlow<UiState<List<UserReport>>> =
+        isAdmin.flatMapLatest { admin ->
+            if (admin) repository.observeAdminReports()
+            else flowOf(emptyList())
+        }.toUiStateFlow("observeAdminReports")
+
+    private val _isSubmittingReport = MutableStateFlow(false)
+    val isSubmittingReport: StateFlow<Boolean> = _isSubmittingReport.asStateFlow()
+
+    private val recentReportedUids = mutableSetOf<String>()
+
     private val _emailVerificationState = MutableStateFlow(EmailVerificationUiState())
     val emailVerificationState: StateFlow<EmailVerificationUiState> = _emailVerificationState.asStateFlow()
 
@@ -179,8 +200,35 @@ class QueerUpViewModel(
     private var secretLockTimerJob: Job? = null
     private var knownIncomingTapIds: Set<String>? = null
     private var knownChatUpdates: Map<String, Pair<Long, String>>? = null
+    private var knownAdminReportIds: Set<String>? = null
 
     init {
+        // Real-time admin alert when a new user report arrives
+        viewModelScope.launch {
+            adminReportsState.collect { state ->
+                if (isAdmin.value && state is UiState.Success) {
+                    val currentIds = state.data.map { it.reportId.ifBlank { it.id } }.toSet()
+                    val prev = knownAdminReportIds
+                    if (prev == null) {
+                        knownAdminReportIds = currentIds
+                    } else {
+                        val addedPending = state.data.firstOrNull {
+                            val rId = it.reportId.ifBlank { it.id }
+                            rId !in prev && it.status == "pending"
+                        }
+                        knownAdminReportIds = currentIds
+                        if (addedPending != null) {
+                            val reportedName = (addedPending.reportedProfileSnapshot["displayName"] as? String)
+                                ?.ifBlank { "Member" } ?: "Member"
+                            showNotification(
+                                "New Report Received",
+                                "$reportedName reported: ${addedPending.reportReason}"
+                            )
+                        }
+                    }
+                }
+            }
+        }
         // Real-time incoming tap toast alerts
         viewModelScope.launch {
             incomingTapsState.collect { state ->
@@ -294,7 +342,11 @@ class QueerUpViewModel(
                     ?.toSet() ?: emptySet()
 
                 val filtered = profilesState.data
-                    .filter { it.userId != currentUserId && it.userId !in hiddenIds }
+                    .filter {
+                        it.userId != currentUserId &&
+                            it.userId !in hiddenIds &&
+                            it.moderationStatus !in listOf("suspended", "banned")
+                    }
                     .map { profile ->
                         val dist = computeDistanceMeters(loc, profile.latitude, profile.longitude)
                         NearbyItem(
@@ -487,10 +539,11 @@ class QueerUpViewModel(
     }
 
     fun hideProfile(targetUid: String) {
+        if (targetUid.isBlank() || targetUid == currentUserId) return
         val existingHidden = (userSettingsState.value as? UiState.Success)?.data?.hiddenUserIds ?: emptyList()
-        if (targetUid in existingHidden) return
+        val updated = (existingHidden + targetUid).distinct()
         viewModelScope.launch {
-            repository.updateSettings(hiddenUserIds = existingHidden + targetUid).onSuccess {
+            repository.blockUser(targetUid, updated).onSuccess {
                 showNotification("User Blocked", "User has been added to your block list.")
             }.onFailure {
                 _actionError.value = it.localizedMessage ?: "Failed to block user."
@@ -499,17 +552,88 @@ class QueerUpViewModel(
         if (_selectedProfileId.value == targetUid) {
             _selectedProfileId.value = null
         }
+        if (_activeChatPeerId.value == targetUid) {
+            _activeChatPeerId.value = null
+        }
     }
 
     fun unblockProfile(targetUid: String) {
         val existingHidden = (userSettingsState.value as? UiState.Success)?.data?.hiddenUserIds ?: emptyList()
         if (targetUid !in existingHidden) return
+        val updated = existingHidden.filterNot { it == targetUid }
         viewModelScope.launch {
-            repository.updateSettings(hiddenUserIds = existingHidden.filterNot { it == targetUid }).onSuccess {
+            repository.unblockUser(targetUid, updated).onSuccess {
                 showNotification("User Unblocked", "User has been removed from your block list.")
             }.onFailure {
                 _actionError.value = it.localizedMessage ?: "Failed to unblock user."
             }
+        }
+    }
+
+    fun submitUserReport(
+        reportedProfile: DiscoveryProfile,
+        reason: ReportReason,
+        optionalDescription: String,
+        onComplete: (Boolean, String?) -> Unit
+    ) {
+        val targetUid = reportedProfile.userId
+        if (targetUid.isBlank() || targetUid == currentUserId) {
+            onComplete(false, "You cannot report yourself.")
+            return
+        }
+        if (_isSubmittingReport.value) return
+        if (targetUid in recentReportedUids) {
+            onComplete(false, "You already submitted a report for this user.")
+            return
+        }
+        _isSubmittingReport.value = true
+        viewModelScope.launch {
+            repository.submitReport(reportedProfile, reason, optionalDescription)
+                .onSuccess { reportId ->
+                    recentReportedUids.add(targetUid)
+                    _isSubmittingReport.value = false
+                    showNotification("Report Submitted", "Thank you. Our moderation team will review this report.")
+                    viewModelScope.launch {
+                        com.example.auth.VercelOtpService.sendReportAlert(
+                            reportId = reportId,
+                            reportedUserId = reportedProfile.userId,
+                            reportedDisplayName = reportedProfile.displayName,
+                            reportedUserTag = reportedProfile.userIdTag,
+                            reportReason = reason.label,
+                            optionalDescription = optionalDescription
+                        )
+                    }
+                    onComplete(true, null)
+                }
+                .onFailure { err ->
+                    _isSubmittingReport.value = false
+                    onComplete(false, err.localizedMessage ?: "Failed to submit report. Please try again.")
+                }
+        }
+    }
+
+    fun moderateReport(
+        reportId: String,
+        status: String,
+        adminAction: String,
+        adminNotes: String,
+        reportedUserId: String?,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        if (!isAdmin.value) {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            repository.updateReportModeration(reportId, status, adminAction, adminNotes, reportedUserId)
+                .onSuccess {
+                    showNotification("Report Updated", "Status set to $status ($adminAction).")
+                    onComplete(true)
+                }
+                .onFailure { err ->
+                    _actionError.value = err.localizedMessage ?: "Failed to update report."
+                    onComplete(false)
+                }
         }
     }
 

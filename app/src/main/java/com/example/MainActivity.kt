@@ -134,6 +134,7 @@ const val ROUTE_CHATS = "chats"
 const val ROUTE_SECRET = "secret"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_EMAIL_OTP = "email_otp"
+const val ROUTE_ADMIN_REPORTS = "admin_reports"
 const val ROUTE_VIDEO_CALL = "video_call/{peerUid}/{callId}/{isOutgoing}"
 
 fun videoCallRoute(peerUid: String, callId: String, isOutgoing: Boolean) =
@@ -313,6 +314,13 @@ private fun AuthenticatedQueerUpApp(
     val secretSecondsLeft by viewModel.secretSecondsLeft.collectAsStateWithLifecycle()
     val isRefreshingNearby by viewModel.isRefreshingNearby.collectAsStateWithLifecycle()
     val emailVerificationState by viewModel.emailVerificationState.collectAsStateWithLifecycle()
+    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val adminReportsState by viewModel.adminReportsState.collectAsStateWithLifecycle()
+    val isSubmittingReport by viewModel.isSubmittingReport.collectAsStateWithLifecycle()
+    val pendingReportCount = remember(isAdmin, adminReportsState) {
+        if (!isAdmin) 0
+        else (adminReportsState as? UiState.Success)?.data?.count { it.status == "pending" } ?: 0
+    }
 
     val settings = (userSettingsState as? UiState.Success)?.data
     val unitSystem = UnitSystem.fromWire(settings?.unitSystem)
@@ -510,11 +518,63 @@ private fun AuthenticatedQueerUpApp(
                 return
             }
 
+            // Account Moderation Lock (Suspended / Banned)
+            if (myProfile.moderationStatus == "suspended" || myProfile.moderationStatus == "banned") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    com.example.ui.components.BeetrootCard(
+                        modifier = Modifier
+                            .widthIn(max = 400.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(40.dp)
+                            )
+                            Text(
+                                text = if (myProfile.moderationStatus == "banned") "Account Banned" else "Account Suspended",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = "Your QueerUp account has been ${myProfile.moderationStatus} by moderation due to community guideline violations.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            androidx.compose.material3.Button(
+                                onClick = onSignOut,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Sign Out")
+                            }
+                        }
+                    }
+                }
+                return
+            }
+
             // Authenticated & Onboarded Main App Shell
             val navController = rememberNavController()
             val navBackStackEntry by navController.currentBackStackEntryAsState()
             val currentRoute = navBackStackEntry?.destination?.route ?: ROUTE_NEARBY
             var showMyProfileEditor by remember { mutableStateOf(false) }
+            var postBlockPromptProfile by remember { mutableStateOf<DiscoveryProfile?>(null) }
+            var reportTargetProfile by remember { mutableStateOf<DiscoveryProfile?>(null) }
+            var reportErrorMsg by remember { mutableStateOf<String?>(null) }
             var selectedRoleFilter by remember { mutableStateOf("All") }
             var selectedStatusFilter by remember { mutableStateOf("All") }
 
@@ -618,6 +678,7 @@ private fun AuthenticatedQueerUpApp(
                                 selectedStatusFilter = selectedStatusFilter,
                                 onStatusFilterChange = { selectedStatusFilter = it },
                                 onOpenMyProfile = { viewModel.selectProfile(myProfile.userId) },
+                                pendingReportCount = pendingReportCount,
                                 onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
                         }
@@ -857,8 +918,18 @@ private fun AuthenticatedQueerUpApp(
                                 }
 
                                 composable(ROUTE_SETTINGS) {
+                                    val blockedProfilesList = remember(hiddenIds, profilesByUid) {
+                                        hiddenIds.map { uid ->
+                                            profilesByUid[uid] ?: DiscoveryProfile(
+                                                userId = uid,
+                                                userIdTag = uid.take(8),
+                                                displayName = "Blocked User"
+                                            )
+                                        }
+                                    }
                                     SettingsScreen(
                                         userIdTag = myProfile.userIdTag,
+                                        authUid = viewModel.currentUserId,
                                         displayName = myProfile.displayName,
                                         bio = myProfile.bio,
                                         lookingFor = myProfile.lookingFor,
@@ -895,6 +966,26 @@ private fun AuthenticatedQueerUpApp(
                                             )
                                         },
                                         onSignOut = onSignOut,
+                                        onBack = { navController.popBackStack() },
+                                        blockedProfiles = blockedProfilesList,
+                                        onUnblockUser = viewModel::unblockProfile,
+                                        isAdmin = isAdmin,
+                                        pendingReportCount = pendingReportCount,
+                                        onOpenAdminModeration = {
+                                            if (isAdmin) {
+                                                navController.navigate(ROUTE_ADMIN_REPORTS)
+                                            }
+                                        }
+                                    )
+                                }
+
+                                composable(ROUTE_ADMIN_REPORTS) {
+                                    com.example.ui.screens.AdminReportsScreen(
+                                        isAdmin = isAdmin,
+                                        reportsState = adminReportsState,
+                                        onModerateReport = { rId, status, action, notes, reportedUid, onDone ->
+                                            viewModel.moderateReport(rId, status, action, notes, reportedUid, onDone)
+                                        },
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
@@ -973,6 +1064,18 @@ private fun AuthenticatedQueerUpApp(
                                         secretPhotos = (secretPhotosState as? UiState.Success)?.data ?: emptyList(),
                                         onStartVideoCall = { cId, outgoing ->
                                             navController.navigate(videoCallRoute(peerUid, cId, outgoing))
+                                        },
+                                        isBlocked = peerUid in hiddenIds,
+                                        onBlockUser = {
+                                            val target = peerProfile ?: DiscoveryProfile(
+                                                userId = peerUid,
+                                                userIdTag = peerUid.take(8),
+                                                displayName = "Member"
+                                            )
+                                            viewModel.hideProfile(peerUid)
+                                            viewModel.openChatWith(null)
+                                            navController.popBackStack()
+                                            postBlockPromptProfile = target
                                         }
                                     )
                                 }
@@ -1046,7 +1149,7 @@ private fun AuthenticatedQueerUpApp(
                         val cId = parts.getOrNull(1)
                         val cName = parts.getOrNull(2) ?: "Member"
                         val peerUid = inviteRoom.lastSenderUid
-                        if (cId != null && cId !in dismissedGlobalCalls && peerUid.isNotBlank()) {
+                        if (cId != null && cId !in dismissedGlobalCalls && peerUid.isNotBlank() && peerUid !in hiddenIds) {
                             globalIncomingCall = Triple(cId, peerUid, cName)
                         }
                     }
@@ -1157,8 +1260,61 @@ private fun AuthenticatedQueerUpApp(
                         viewModel.openChatWith(targetUid)
                         navController.navigate("$ROUTE_CHAT_PREFIX/$targetUid")
                     },
-                    onHideProfile = { viewModel.hideProfile(selectedProfile.userId) },
+                    onHideProfile = {
+                        viewModel.hideProfile(selectedProfile.userId)
+                        postBlockPromptProfile = selectedProfile
+                    },
+                    onReportProfile = {
+                        viewModel.selectProfile(null)
+                        reportErrorMsg = null
+                        reportTargetProfile = selectedProfile
+                    },
                     onQuickSendMessage = { txt -> viewModel.sendTextMessage(selectedProfile.userId, txt) }
+                )
+            }
+
+            // Optional Report After Blocking Popup
+            val pendingBlockReport = postBlockPromptProfile
+            if (pendingBlockReport != null) {
+                com.example.ui.components.PostBlockReportDialog(
+                    blockedProfile = pendingBlockReport,
+                    onReportUser = {
+                        postBlockPromptProfile = null
+                        reportErrorMsg = null
+                        reportTargetProfile = pendingBlockReport
+                    },
+                    onSkip = {
+                        postBlockPromptProfile = null
+                    }
+                )
+            }
+
+            // Report Reason Selection Dialog
+            val activeReportTarget = reportTargetProfile
+            if (activeReportTarget != null) {
+                com.example.ui.components.ReportUserDialog(
+                    reportedProfile = activeReportTarget,
+                    isSubmitting = isSubmittingReport,
+                    errorMessage = reportErrorMsg,
+                    onSubmit = { reason, desc ->
+                        reportErrorMsg = null
+                        viewModel.submitUserReport(
+                            reportedProfile = activeReportTarget,
+                            reason = reason,
+                            optionalDescription = desc
+                        ) { ok, err ->
+                            if (ok) {
+                                reportTargetProfile = null
+                                reportErrorMsg = null
+                            } else {
+                                reportErrorMsg = err ?: "Failed to submit report."
+                            }
+                        }
+                    },
+                    onCancel = {
+                        reportErrorMsg = null
+                        reportTargetProfile = null
+                    }
                 )
             }
 
@@ -1214,6 +1370,7 @@ private fun QueerUpTopBar(
     selectedStatusFilter: String = "All",
     onStatusFilterChange: (String) -> Unit = {},
     onOpenMyProfile: () -> Unit,
+    pendingReportCount: Int = 0,
     onOpenSettings: () -> Unit
 ) {
     Surface(
@@ -1338,11 +1495,19 @@ private fun QueerUpTopBar(
                         .size(48.dp)
                         .testTag("open_settings_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = "Settings",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
+                    BadgedBox(
+                        badge = {
+                            if (pendingReportCount > 0) {
+                                Badge { Text(pendingReportCount.toString()) }
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }
