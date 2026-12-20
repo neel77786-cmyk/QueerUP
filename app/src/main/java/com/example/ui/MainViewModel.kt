@@ -174,19 +174,39 @@ class QueerUpViewModel(
         val successMessage: String? = null
     )
 
+    private val _adminStatusRefreshTrigger = MutableStateFlow(0)
+
     val isAdmin: StateFlow<Boolean> =
-        repository.observeIsAdmin(currentUserId)
+        _adminStatusRefreshTrigger
+            .flatMapLatest { attempt ->
+                repository.observeIsAdmin(
+                    userId = currentUserId,
+                    forceTokenRefresh = attempt > 0
+                )
+            }
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
                 initialValue = false
             )
 
+    private val _adminRefreshTrigger = MutableStateFlow(0L)
+
     val adminReportsState: StateFlow<UiState<List<UserReport>>> =
-        isAdmin.flatMapLatest { admin ->
-            if (admin) repository.observeAdminReports()
-            else flowOf(emptyList())
-        }.toUiStateFlow("observeAdminReports")
+        combine(isAdmin, _adminRefreshTrigger) { admin, _ -> admin }
+            .flatMapLatest { admin ->
+                if (admin) repository.observeAdminReports()
+                else flowOf(emptyList())
+            }.toUiStateFlow("observeAdminReports")
+
+    fun refreshAdminStatus() {
+        _adminStatusRefreshTrigger.value += 1
+        _adminRefreshTrigger.value = System.currentTimeMillis()
+    }
+
+    fun refreshAdminReports() {
+        _adminRefreshTrigger.value = System.currentTimeMillis()
+    }
 
     private val _isSubmittingReport = MutableStateFlow(false)
     val isSubmittingReport: StateFlow<Boolean> = _isSubmittingReport.asStateFlow()

@@ -953,26 +953,71 @@ class QueerUpRepository(
         }
     }
 
-    fun observeIsAdmin(userId: String): Flow<Boolean> = flow {
+    fun observeIsAdmin(
+        userId: String,
+        forceTokenRefresh: Boolean = false
+    ): Flow<Boolean> = flow {
         val user = auth.currentUser
         if (user == null || user.uid != userId) {
             emit(false)
             return@flow
         }
+        val dbId = appContext?.getString(R.string.firestore_database_id) ?: "unknown"
         val tokenClaim = try {
-            user.getIdToken(false).await().claims["admin"] == true
-        } catch (_: Exception) {
+            val claim = user.getIdToken(forceTokenRefresh).await().claims["admin"] == true
+            if (claim || forceTokenRefresh) {
+                claim
+            } else {
+                // Force refresh once in case an admin custom claim was assigned during an active session.
+                user.getIdToken(true).await().claims["admin"] == true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w(
+                "QueerUpRepo",
+                "observeIsAdmin token check failed db=$dbId uid=${user.uid}: ${e.message}",
+                e
+            )
             false
         }
         if (tokenClaim) {
+            android.util.Log.i("QueerUpRepo", "observeIsAdmin granted via token claim uid=${user.uid}")
             emit(true)
             return@flow
+        }
+        try {
+            val serverDoc = db.collection("admins").document(user.uid)
+                .get(com.google.firebase.firestore.Source.SERVER)
+                .await()
+            val exists = serverDoc.exists()
+            android.util.Log.i(
+                "QueerUpRepo",
+                "observeIsAdmin server check db=$dbId uid=${user.uid} exists=$exists"
+            )
+            emit(exists)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w(
+                "QueerUpRepo",
+                "observeIsAdmin server check failed db=$dbId uid=${user.uid}: ${e.message}",
+                e
+            )
         }
         emitAll(
             db.collection("admins").document(user.uid)
                 .snapshots()
                 .map { it.exists() }
-                .catch { emit(false) }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    android.util.Log.w(
+                        "QueerUpRepo",
+                        "observeIsAdmin snapshot failed db=$dbId uid=${user.uid}: ${e.message}",
+                        e
+                    )
+                    emit(false)
+                }
         )
     }
 
@@ -983,10 +1028,34 @@ class QueerUpRepository(
             db.collection("reports")
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        UserReport::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    snapshot.documents.mapNotNull { doc ->
+                        try {
+                            @Suppress("UNCHECKED_CAST")
+                            val snapMap = doc.get("reportedProfileSnapshot") as? Map<String, Any?> ?: emptyMap()
+                            UserReport(
+                                id = doc.id,
+                                reportId = doc.getString("reportId") ?: doc.id,
+                                reporterUserId = doc.getString("reporterUserId") ?: "",
+                                reportedUserId = doc.getString("reportedUserId") ?: "",
+                                reportReason = doc.getString("reportReason") ?: "",
+                                optionalDescription = doc.getString("optionalDescription") ?: "",
+                                reportedProfileSnapshot = snapMap,
+                                createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+                                status = doc.getString("status") ?: "pending",
+                                adminAction = doc.getString("adminAction") ?: "none",
+                                adminNotes = doc.getString("adminNotes") ?: "",
+                                reviewedAt = doc.getTimestamp("reviewedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+                                reviewedBy = doc.getString("reviewedBy") ?: ""
+                            )
+                        } catch (e: Exception) {
+                            android.util.Log.w(
+                                "QueerUpRepo",
+                                "Failed to parse report doc=${doc.id}: ${e.message}",
+                                e
+                            )
+                            null
+                        }
+                    }.sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
                 .catch { error ->
                     logStreamError(error, OperationType.LIST, path, uid)

@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -62,6 +63,7 @@ import java.util.Locale
 fun AdminReportsScreen(
     isAdmin: Boolean,
     reportsState: UiState<List<UserReport>>,
+    onRefresh: () -> Unit = {},
     onModerateReport: (
         reportId: String,
         status: String,
@@ -133,6 +135,11 @@ fun AdminReportsScreen(
                             tint = MaterialTheme.colorScheme.tertiary
                         )
                         Text("Admin Report Moderation")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onRefresh) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh reports")
                     }
                 }
             )

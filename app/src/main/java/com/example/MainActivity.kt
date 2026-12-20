@@ -918,6 +918,9 @@ private fun AuthenticatedQueerUpApp(
                                 }
 
                                 composable(ROUTE_SETTINGS) {
+                                    LaunchedEffect(Unit) {
+                                        viewModel.refreshAdminStatus()
+                                    }
                                     val blockedProfilesList = remember(hiddenIds, profilesByUid) {
                                         hiddenIds.map { uid ->
                                             profilesByUid[uid] ?: DiscoveryProfile(
@@ -929,7 +932,6 @@ private fun AuthenticatedQueerUpApp(
                                     }
                                     SettingsScreen(
                                         userIdTag = myProfile.userIdTag,
-                                        authUid = viewModel.currentUserId,
                                         displayName = myProfile.displayName,
                                         bio = myProfile.bio,
                                         lookingFor = myProfile.lookingFor,
@@ -973,6 +975,7 @@ private fun AuthenticatedQueerUpApp(
                                         pendingReportCount = pendingReportCount,
                                         onOpenAdminModeration = {
                                             if (isAdmin) {
+                                                viewModel.refreshAdminReports()
                                                 navController.navigate(ROUTE_ADMIN_REPORTS)
                                             }
                                         }
@@ -983,6 +986,7 @@ private fun AuthenticatedQueerUpApp(
                                     com.example.ui.screens.AdminReportsScreen(
                                         isAdmin = isAdmin,
                                         reportsState = adminReportsState,
+                                        onRefresh = viewModel::refreshAdminReports,
                                         onModerateReport = { rId, status, action, notes, reportedUid, onDone ->
                                             viewModel.moderateReport(rId, status, action, notes, reportedUid, onDone)
                                         },

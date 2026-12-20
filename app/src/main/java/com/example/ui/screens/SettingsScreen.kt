@@ -84,7 +84,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 @Composable
 fun SettingsScreen(
     userIdTag: String,
-    authUid: String = "",
     displayName: String = "",
     bio: String = "",
     lookingFor: String = "",
@@ -285,6 +284,54 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(12.dp)
                     )
+                }
+            }
+
+            if (isAdmin) {
+                BeetrootCard(
+                    onClick = onOpenAdminModeration,
+                    modifier = Modifier.testTag("settings_admin_moderation_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Shield,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary
+                            )
+                            Column {
+                                Text(
+                                    text = if (pendingReportCount > 0) {
+                                        "Admin Report Moderation ($pendingReportCount Pending)"
+                                    } else {
+                                        "Admin Report Moderation"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Review user reports, suspend or ban accounts",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Open",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
                 }
             }
 
@@ -542,13 +589,6 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.tertiary
                             )
-                            if (authUid.isNotBlank()) {
-                                Text(
-                                    text = "Auth UID: $authUid",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
                         }
                         IconButton(
                             onClick = {
@@ -698,54 +738,6 @@ fun SettingsScreen(
                         }
                     }
                 )
-            }
-
-            if (isAdmin) {
-                BeetrootCard(
-                    onClick = onOpenAdminModeration,
-                    modifier = Modifier.testTag("settings_admin_moderation_card")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Shield,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.tertiary
-                            )
-                            Column {
-                                Text(
-                                    text = if (pendingReportCount > 0) {
-                                        "Admin Report Moderation ($pendingReportCount Pending)"
-                                    } else {
-                                        "Admin Report Moderation"
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Review user reports, suspend or ban accounts",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Text(
-                            text = "Open",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
-                }
             }
 
             // Terms & Conditions and Privacy Policy
