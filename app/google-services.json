@@ -46,7 +46,7 @@
       "client_info": {
         "mobilesdk_app_id": "1:504446608107:android:b6e8b9f5e582db1f5d14ae",
         "android_client_info": {
-          "package_name": "com.aistudio.queerup.xq7mzk"
+          "package_name": "com.neel.UpQueer"
         }
       },
       "oauth_client": [
@@ -54,7 +54,7 @@
           "client_id": "504446608107-1qe7c3gf6rqgpdl8teo9roiiq7f6cvr5.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.aistudio.queerup.xq7mzk",
+            "package_name": "com.neel.UpQueer",
             "certificate_hash": "117e750444d66ebb9dac60e287f15cbd572332c6"
           }
         },

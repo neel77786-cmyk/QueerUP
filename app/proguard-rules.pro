@@ -1,21 +1,22 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# QueerUp Release ProGuard & R8 Keep Rules
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# WebRTC & LiveKit Native JNI + Reflection Keep Rules
+-keep class org.webrtc.** { *; }
+-keepclasseswithmembernames class org.webrtc.** { native <methods>; }
+-keep class livekit.org.webrtc.** { *; }
+-keepclasseswithmembernames class livekit.org.webrtc.** { native <methods>; }
+-keep class io.livekit.android.** { *; }
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Data Models & Keep Annotations (Firestore & Reflection safety)
+-keep @androidx.annotation.Keep class * { *; }
+-keepclassmembers class * {
+    @androidx.annotation.Keep <fields>;
+    @androidx.annotation.Keep <methods>;
+}
+-keep class com.neel.UpQueer.data.** { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Firebase SDK Keep Rules
+-keep class com.google.firebase.** { *; }
+
+# Coil Keep Rules
+-keep class coil.** { *; }

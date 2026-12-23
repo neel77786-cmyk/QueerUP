@@ -31,7 +31,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
-        ('admin' in request.auth.token && request.auth.token.admin == true) ||
+        exists(/databases/$(database)/documents/admin/$(request.auth.uid)) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -66,7 +66,7 @@ service cloud.firestore {
     function isValidUserSettings(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.unitSystem is string && data.unitSystem in ['km', 'm'] &&
-             data.themeMode is string && data.themeMode in ['dark', 'light'] &&
+             data.themeMode is string && data.themeMode in ['dark', 'light', 'bw'] &&
              (!('secretPin' in data) || (data.secretPin is string && data.secretPin.matches('^[0-9]{4}$'))) &&
              data.hiddenUserIds is list && data.hiddenUserIds.size() <= 200 &&
              (data.hiddenUserIds.size() == 0 || data.hiddenUserIds[0] is string) &&
@@ -298,6 +298,11 @@ service cloud.firestore {
     }
 
     // --- 7. Authorized Admin Registry (Managed Only via Firebase Console / Admin SDK) ---
+    match /admin/{adminId} {
+      allow get: if isOwner(adminId) && isValidId(adminId);
+      allow list, create, update, delete: if false;
+    }
+
     match /admins/{adminId} {
       allow get: if isOwner(adminId) && isValidId(adminId);
       allow list, create, update, delete: if false;
