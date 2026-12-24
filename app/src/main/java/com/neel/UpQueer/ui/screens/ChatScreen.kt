@@ -162,6 +162,9 @@ fun ChatScreen(
             window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
+    LaunchedEffect(currentUserId) {
+        com.neel.UpQueer.ads.InterstitialAdHelper.preloadIfEligible(context, currentUserId)
+    }
     val selectedQuickImages = remember { androidx.compose.runtime.mutableStateListOf<String>() }
     var showLocationDurationDialog by remember { mutableStateOf(false) }
     var showSecretAlbumPicker by remember { mutableStateOf(false) }
@@ -605,10 +608,12 @@ fun ChatScreen(
 
                     FilledIconButton(
                         onClick = {
+                            var sentAny = false
                             if (selectedQuickImages.isNotEmpty()) {
                                 selectedQuickImages.forEach { img ->
                                     val payload = if (isTenSecTimerOn) "TIMER10S:$img" else img
                                     onSendPhotoBase64(payload)
+                                    sentAny = true
                                 }
                                 selectedQuickImages.clear()
                             }
@@ -626,6 +631,13 @@ fun ChatScreen(
                                 messageInput = ""
                                 replyingToMessage = null
                                 onSendText(finalMsg)
+                                sentAny = true
+                            }
+                            if (sentAny) {
+                                com.neel.UpQueer.ads.InterstitialAdHelper.onUserSentChatMessage(
+                                    context = context,
+                                    userId = currentUserId
+                                )
                             }
                         },
                         enabled = messageInput.isNotBlank() || selectedQuickImages.isNotEmpty(),
@@ -1482,6 +1494,10 @@ fun ChatScreen(
                                 showLocationDurationDialog = false
                                 val coordsSuffix = myLocation?.let { "|${it.latitude},${it.longitude}" } ?: ""
                                 onSendLocation("$distanceLabel • $detail$coordsSuffix")
+                                com.neel.UpQueer.ads.InterstitialAdHelper.onUserSentChatMessage(
+                                    context = context,
+                                    userId = currentUserId
+                                )
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
