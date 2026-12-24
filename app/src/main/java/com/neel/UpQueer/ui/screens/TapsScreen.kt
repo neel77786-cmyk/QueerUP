@@ -30,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -628,16 +627,8 @@ private fun ViewedGridCard(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.62f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = "Blurred",
-                            tint = Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                            .background(Color.Black.copy(alpha = 0.55f))
+                    )
                 }
 
                 // Eye icon inside profile image box at top-right
@@ -678,7 +669,7 @@ private fun ViewedGridCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (isBlurred) "Locked" else formatDistance(distance, unitSystem),
+                    text = if (isBlurred) "View hidden" else formatDistance(distance, unitSystem),
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
