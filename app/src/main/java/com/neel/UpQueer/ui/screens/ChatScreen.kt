@@ -224,6 +224,9 @@ fun ChatScreen(
         if (quickGalleryImages.isNotEmpty() && quickGallery.toList() != quickGalleryImages) {
             quickGallery.clear()
             quickGallery.addAll(quickGalleryImages.take(12))
+            quickGalleryPrefs.edit()
+                .putString("images_json", org.json.JSONArray(quickGallery).toString())
+                .apply()
         }
     }
     val listState = rememberLazyListState()
@@ -236,9 +239,9 @@ fun ChatScreen(
                 val encoded = ImageUtils.encodeUriToBase64Jpeg(
                     context = context,
                     uri = uri,
-                    maxDimension = 600,
-                    quality = 75,
-                    maxBase64Length = 75_000
+                    maxDimension = 720,
+                    quality = 80,
+                    maxBase64Length = 100_000
                 )
                 if (encoded != null && quickGallery.size < 12) {
                     quickGallery.add(encoded)
