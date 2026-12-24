@@ -1,12 +1,16 @@
 package com.neel.UpQueer.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,12 +18,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -37,13 +48,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.neel.UpQueer.R
 import com.neel.UpQueer.data.DiscoveryProfile
 import com.neel.UpQueer.data.LocationCoords
@@ -55,6 +69,10 @@ import com.neel.UpQueer.data.formatDistance
 import com.neel.UpQueer.ui.components.BeetrootCard
 import com.neel.UpQueer.ui.components.EmptyStateCard
 import com.neel.UpQueer.ui.components.ProfileAvatar
+import com.neel.UpQueer.ui.theme.LocalIsMonochromeTheme
+import com.neel.UpQueer.ui.theme.avatarGradientBrush
+import com.neel.UpQueer.ui.theme.monochromeAvatarBrush
+import com.neel.UpQueer.util.ImageUtils
 
 @Composable
 fun TapsScreen(
@@ -91,8 +109,12 @@ fun TapsScreen(
 
     val receivedTapItems = receivedItems.filter { (tap, _) -> !tap.fromName.endsWith("|VIEW") }
     val sentTapItems = sentItems.filter { (tap, _) -> !tap.fromName.endsWith("|VIEW") }
-    val receivedViewItems = receivedItems.filter { (tap, _) -> tap.fromName.endsWith("|VIEW") }
-    val sentViewItems = sentItems.filter { (tap, _) -> tap.fromName.endsWith("|VIEW") }
+    val receivedViewItems = receivedItems
+        .filter { (tap, _) -> tap.fromName.endsWith("|VIEW") }
+        .sortedByDescending { (tap, _) -> tap.createdAt?.toDate()?.time ?: 0L }
+    val sentViewItems = sentItems
+        .filter { (tap, _) -> tap.fromName.endsWith("|VIEW") }
+        .sortedByDescending { (tap, _) -> tap.createdAt?.toDate()?.time ?: 0L }
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
@@ -191,72 +213,135 @@ fun TapsScreen(
             }
         }
 
-        LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            if (activeReceived.isEmpty() && activeSent.isEmpty()) {
-                item {
-                    if (selectedTab == 0) {
-                        EmptyStateCard(
-                            icon = Icons.Default.FavoriteBorder,
-                            title = "No Taps Yet",
-                            subtitle = stringResource(R.string.empty_taps)
-                        )
-                    } else {
+        if (selectedTab == 1) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (activeReceived.isEmpty() && activeSent.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
                         EmptyStateCard(
                             icon = Icons.Default.Visibility,
                             title = "No Profile Views Yet",
                             subtitle = "When someone views your profile, their ID will appear here."
                         )
                     }
-                }
-            } else {
-                if (activeReceived.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = if (selectedTab == 0) "Taps Received (${activeReceived.size})" else "Viewed You (${activeReceived.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
+                } else {
+                    if (activeReceived.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                text = "Viewed You (${activeReceived.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                        itemsIndexed(
+                            items = activeReceived,
+                            key = { _, (_, profile) -> "in_view_${profile.userId}" }
+                        ) { index, (_, profile) ->
+                            // First (newest) viewer is clear; all subsequent viewers are blurred
+                            val isBlurred = index > 0
+                            ViewedGridCard(
+                                profile = profile,
+                                isBlurred = isBlurred,
+                                myLocation = myLocation,
+                                unitSystem = unitSystem,
+                                onClick = {
+                                    if (!isBlurred) {
+                                        onProfileClick(profile)
+                                    }
+                                }
+                            )
+                        }
                     }
-                    items(activeReceived, key = { (_, profile) -> "in_${selectedTab}_${profile.userId}" }) { (tap, profile) ->
-                        val isViewOnly = tap.fromName.endsWith("|VIEW")
-                        val viewerId = profile.userIdTag.ifBlank { profile.userId.take(8) }
-                        TapRowCard(
-                            profile = profile,
-                            badgeText = if (isViewOnly) "You viewed by $viewerId" else "🔥 Tapped / Liked you",
-                            isViewOnly = isViewOnly,
-                            viewerId = viewerId,
-                            myLocation = myLocation,
-                            unitSystem = unitSystem,
-                            onClick = { onProfileClick(profile) }
-                        )
-                    }
-                }
 
-                if (activeSent.isNotEmpty()) {
+                    if (activeSent.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                text = "Profiles You Viewed (${activeSent.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                        items(
+                            items = activeSent,
+                            key = { (_, profile) -> "out_view_${profile.userId}" }
+                        ) { (_, profile) ->
+                            ViewedGridCard(
+                                profile = profile,
+                                isBlurred = false,
+                                myLocation = myLocation,
+                                unitSystem = unitSystem,
+                                onClick = { onProfileClick(profile) }
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (activeReceived.isEmpty() && activeSent.isEmpty()) {
                     item {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = if (selectedTab == 0) "Your Taps Sent (${activeSent.size})" else "Profiles You Viewed (${activeSent.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        EmptyStateCard(
+                            icon = Icons.Default.FavoriteBorder,
+                            title = "No Taps Yet",
+                            subtitle = stringResource(R.string.empty_taps)
                         )
                     }
-                    items(activeSent, key = { (_, profile) -> "out_${selectedTab}_${profile.userId}" }) { (tap, profile) ->
-                        val isViewOnly = tap.fromName.endsWith("|VIEW")
-                        val viewerId = profile.userIdTag.ifBlank { profile.userId.take(8) }
-                        TapRowCard(
-                            profile = profile,
-                            badgeText = if (isViewOnly) "You viewed $viewerId" else "🔥 Tap sent",
-                            isViewOnly = isViewOnly,
-                            viewerId = viewerId,
-                            myLocation = myLocation,
-                            unitSystem = unitSystem,
-                            onClick = { onProfileClick(profile) }
-                        )
+                } else {
+                    if (activeReceived.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Taps Received (${activeReceived.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                        items(activeReceived, key = { (_, profile) -> "in_${selectedTab}_${profile.userId}" }) { (tap, profile) ->
+                            val isViewOnly = tap.fromName.endsWith("|VIEW")
+                            val viewerId = profile.userIdTag.ifBlank { profile.userId.take(8) }
+                            TapRowCard(
+                                profile = profile,
+                                badgeText = if (isViewOnly) "You viewed by $viewerId" else "🔥 Tapped / Liked you",
+                                isViewOnly = isViewOnly,
+                                viewerId = viewerId,
+                                myLocation = myLocation,
+                                unitSystem = unitSystem,
+                                onClick = { onProfileClick(profile) }
+                            )
+                        }
+                    }
+
+                    if (activeSent.isNotEmpty()) {
+                        item {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Your Taps Sent (${activeSent.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        items(activeSent, key = { (_, profile) -> "out_${selectedTab}_${profile.userId}" }) { (tap, profile) ->
+                            val isViewOnly = tap.fromName.endsWith("|VIEW")
+                            val viewerId = profile.userIdTag.ifBlank { profile.userId.take(8) }
+                            TapRowCard(
+                                profile = profile,
+                                badgeText = if (isViewOnly) "You viewed $viewerId" else "🔥 Tap sent",
+                                isViewOnly = isViewOnly,
+                                viewerId = viewerId,
+                                myLocation = myLocation,
+                                unitSystem = unitSystem,
+                                onClick = { onProfileClick(profile) }
+                            )
+                        }
                     }
                 }
             }
@@ -353,6 +438,130 @@ private fun TapRowCard(
                     text = badgeText,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.tertiary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewedGridCard(
+    profile: DiscoveryProfile,
+    isBlurred: Boolean,
+    myLocation: LocationCoords?,
+    unitSystem: UnitSystem,
+    onClick: () -> Unit
+) {
+    val isBw = LocalIsMonochromeTheme.current
+    val distance = computeDistanceMeters(myLocation, profile.latitude, profile.longitude)
+    val bitmap = remember(profile.avatarBase64) {
+        ImageUtils.decodeBase64ToImageBitmap(profile.avatarBase64)
+    }
+
+    BeetrootCard(
+        onClick = if (isBlurred) null else onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("viewed_grid_card_${profile.userId}")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Profile image box with top-right eye icon
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .background(
+                        if (isBw) monochromeAvatarBrush(profile.gradientIndex.toInt())
+                        else avatarGradientBrush(profile.gradientIndex.toInt())
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                val contentMod = if (isBlurred) {
+                    Modifier
+                        .fillMaxSize()
+                        .blur(16.dp)
+                } else {
+                    Modifier.fillMaxSize()
+                }
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = if (isBlurred) "Blurred viewer" else profile.displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = contentMod
+                    )
+                } else {
+                    Box(
+                        modifier = contentMod,
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = profile.initials.ifBlank { "QU" },
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
+                }
+
+                if (isBlurred) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.62f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Blurred",
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                // Eye icon inside profile image box at top-right
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.58f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .size(22.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Visibility,
+                            contentDescription = "Viewed",
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+            }
+
+            // Minimal compact info below image
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = if (isBlurred) "Blurred" else "${profile.displayName}, ${profile.age}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (isBlurred) "Locked" else formatDistance(distance, unitSystem),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
