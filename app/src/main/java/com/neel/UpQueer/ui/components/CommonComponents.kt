@@ -164,22 +164,32 @@ fun NotificationBanner(
         modifier = modifier
     ) {
         notification?.let { note ->
+            val isBwBanner = LocalIsMonochromeTheme.current
             Surface(
                 shape = RoundedCornerShape(18.dp),
-                shadowElevation = 10.dp,
-                color = Color.Transparent,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)),
+                shadowElevation = if (isBwBanner) 0.dp else 10.dp,
+                color = if (isBwBanner) Color(0xFF0A0A0A) else Color.Transparent,
+                border = BorderStroke(
+                    1.dp,
+                    if (isBwBanner) Color.White else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.secondaryContainer
+                    .then(
+                        if (isBwBanner) {
+                            Modifier
+                        } else {
+                            Modifier.background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primary,
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    )
+                                )
                             )
-                        )
+                        }
                     )
             ) {
                 Row(

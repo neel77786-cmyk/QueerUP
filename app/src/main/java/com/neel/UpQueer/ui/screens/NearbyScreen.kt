@@ -66,6 +66,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.neel.UpQueer.R
+import com.neel.UpQueer.ads.NativeAdUnits
+import com.neel.UpQueer.ads.NativeAdvancedAdCard
+import com.neel.UpQueer.ads.rememberNativeAd
 import com.neel.UpQueer.data.AgeFilter
 import com.neel.UpQueer.data.DiscoveryProfile
 import com.neel.UpQueer.data.DistanceFilter
@@ -134,6 +137,9 @@ fun NearbyScreen(
             emptyList()
         }
     }
+
+    val nativeAd1 = rememberNativeAd(NativeAdUnits.nearbyNativeUnit1())
+    val nativeAd2 = rememberNativeAd(NativeAdUnits.nearbyNativeUnit2())
 
     PullToRefreshBox(
         isRefreshing = isRefreshing,
@@ -302,8 +308,12 @@ fun NearbyScreen(
                         )
                     }
                 } else {
+                    val firstChunk = displayedItems.take(6)
+                    val secondChunk = displayedItems.drop(6).take(6)
+                    val remainingChunk = displayedItems.drop(12)
+
                     items(
-                        items = displayedItems,
+                        items = firstChunk,
                         key = { it.profile.userId }
                     ) { item ->
                         NearbyProfileCard(
@@ -312,6 +322,52 @@ fun NearbyScreen(
                             hasActiveChat = (messageCountsByPeer[item.profile.userId] ?: 0) > 0,
                             onClick = { onProfileClick(item) }
                         )
+                    }
+
+                    nativeAd1?.let { ad ->
+                        item(
+                            key = "nearby_native_ad_1",
+                            span = { GridItemSpan(maxLineSpan) }
+                        ) {
+                            NativeAdvancedAdCard(nativeAd = ad)
+                        }
+                    }
+
+                    if (secondChunk.isNotEmpty()) {
+                        items(
+                            items = secondChunk,
+                            key = { it.profile.userId }
+                        ) { item ->
+                            NearbyProfileCard(
+                                item = item,
+                                unitSystem = unitSystem,
+                                hasActiveChat = (messageCountsByPeer[item.profile.userId] ?: 0) > 0,
+                                onClick = { onProfileClick(item) }
+                            )
+                        }
+
+                        nativeAd2?.let { ad ->
+                            item(
+                                key = "nearby_native_ad_2",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                NativeAdvancedAdCard(nativeAd = ad)
+                            }
+                        }
+                    }
+
+                    if (remainingChunk.isNotEmpty()) {
+                        items(
+                            items = remainingChunk,
+                            key = { it.profile.userId }
+                        ) { item ->
+                            NearbyProfileCard(
+                                item = item,
+                                unitSystem = unitSystem,
+                                hasActiveChat = (messageCountsByPeer[item.profile.userId] ?: 0) > 0,
+                                onClick = { onProfileClick(item) }
+                            )
+                        }
                     }
                 }
             }

@@ -169,6 +169,29 @@ fun ChatsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier.fillMaxSize()
     ) {
+        item(key = "chats_top_banner_ad") {
+            BeetrootCard(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        com.google.android.gms.ads.AdView(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            setAdSize(com.google.android.gms.ads.AdSize.BANNER)
+                            adUnitId = if (com.neel.UpQueer.BuildConfig.DEBUG) {
+                                "ca-app-pub-3940256099942544/6300978111"
+                            } else {
+                                "ca-app-pub-3724761765386923/4667099089"
+                            }
+                            loadAd(com.google.android.gms.ads.AdRequest.Builder().build())
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                )
+            }
+        }
         if (visibleRooms.isEmpty()) {
             item {
                 EmptyStateCard(

@@ -631,7 +631,7 @@ fun ChatScreen(
                         enabled = messageInput.isNotBlank() || selectedQuickImages.isNotEmpty(),
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = Color.White
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
                         modifier = Modifier
                             .size(48.dp)
@@ -831,11 +831,34 @@ fun ChatScreen(
             }
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            // Slim AdMob Banner Ad at top of Chat Inbox (Test ID in Debug, Banner ID 2 in Release)
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    com.google.android.gms.ads.AdView(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        setAdSize(com.google.android.gms.ads.AdSize.BANNER)
+                        adUnitId = if (com.neel.UpQueer.BuildConfig.DEBUG) {
+                            "ca-app-pub-3940256099942544/6300978111"
+                        } else {
+                            "ca-app-pub-3724761765386923/2529030064"
+                        }
+                        loadAd(com.google.android.gms.ads.AdRequest.Builder().build())
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
             when {
                 messagesState is UiState.Loading && messageList.isEmpty() -> {
                     CircularProgressIndicator(
@@ -967,7 +990,7 @@ fun ChatScreen(
                                         }
                                     },
                                     containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = Color.White,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
                                         .padding(12.dp)
@@ -982,6 +1005,7 @@ fun ChatScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -1604,7 +1628,7 @@ private fun ChatMessageBubble(
     } else {
         MaterialTheme.colorScheme.surfaceVariant
     }
-    val textColor = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
+    val textColor = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
     val bubbleShape = if (isMine) {
         RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp)
     } else {
@@ -1688,7 +1712,7 @@ private fun ChatMessageBubble(
                             if (isTimer10s) {
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (isMine) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+                                    color = if (isMine) textColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { message.imageData?.let(onImageClick) }
@@ -1701,7 +1725,7 @@ private fun ChatMessageBubble(
                                         Icon(
                                             imageVector = Icons.Default.Lock,
                                             contentDescription = null,
-                                            tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                            tint = if (isMine) textColor else MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(22.dp)
                                         )
                                         Column {
@@ -1752,7 +1776,7 @@ private fun ChatMessageBubble(
 
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (isMine) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                            color = if (isMine) textColor.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(
@@ -1785,7 +1809,7 @@ private fun ChatMessageBubble(
                                 Icon(
                                     imageVector = Icons.Default.LocationOn,
                                     contentDescription = null,
-                                    tint = if (isMine) Color.White else MaterialTheme.colorScheme.primary,
+                                    tint = if (isMine) textColor else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(26.dp)
                                 )
                                 Column {
@@ -1875,7 +1899,7 @@ private fun ChatMessageBubble(
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = if (isMine) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface
+                                    color = if (isMine) textColor.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface
                                 ) {
                                     Text(
                                         text = quoted,

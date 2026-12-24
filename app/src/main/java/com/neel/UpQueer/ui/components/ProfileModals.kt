@@ -111,6 +111,7 @@ fun ProfileDetailDialog(
     }
     var quickMessage by remember { mutableStateOf("") }
     var sentToast by remember { mutableStateOf(false) }
+    val isBwHero = com.neel.UpQueer.ui.theme.LocalIsMonochromeTheme.current
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -138,7 +139,13 @@ fun ProfileDetailDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(300.dp)
-                            .background(com.neel.UpQueer.ui.theme.avatarGradientBrush(profile.gradientIndex.toInt())),
+                            .background(
+                                if (isBwHero) {
+                                    com.neel.UpQueer.ui.theme.monochromeAvatarBrush(profile.gradientIndex.toInt())
+                                } else {
+                                    com.neel.UpQueer.ui.theme.avatarGradientBrush(profile.gradientIndex.toInt())
+                                }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         val heroBitmap = remember(profile.avatarBase64) {
@@ -474,7 +481,11 @@ fun ProfileDetailDialog(
                             Icon(
                                 imageVector = Icons.Default.LocalFireDepartment,
                                 contentDescription = "Hot Tap",
-                                tint = if (tapped) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (tapped) {
+                                    if (isBwHero) MaterialTheme.colorScheme.primary else Color(0xFFFFB300)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 modifier = Modifier.size(26.dp)
                             )
                         }
@@ -488,7 +499,7 @@ fun ProfileDetailDialog(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Chat,
                                 contentDescription = "Open Chat",
-                                tint = Color(0xFFFFB300),
+                                tint = if (isBwHero) MaterialTheme.colorScheme.primary else Color(0xFFFFB300),
                                 modifier = Modifier.size(24.dp)
                             )
                         }

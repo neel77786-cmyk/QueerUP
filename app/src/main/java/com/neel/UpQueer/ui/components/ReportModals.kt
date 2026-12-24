@@ -253,7 +253,7 @@ fun ReportUserDialog(
                     ) {
                         if (isSubmitting) {
                             CircularProgressIndicator(
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onPrimary,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier.size(18.dp)
                             )

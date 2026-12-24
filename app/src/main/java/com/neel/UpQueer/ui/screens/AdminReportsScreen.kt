@@ -431,7 +431,7 @@ fun AdminReportsScreen(
                 ) {
                     if (isSaving) {
                         CircularProgressIndicator(
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onPrimary,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(16.dp)
                         )
