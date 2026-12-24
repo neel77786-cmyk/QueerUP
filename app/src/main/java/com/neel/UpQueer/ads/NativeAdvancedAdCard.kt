@@ -46,12 +46,16 @@ object NativeAdUnits {
     private const val TEST_NATIVE_UNIT_ID = "ca-app-pub-3940256099942544/2247696110"
     private const val PROD_NEARBY_NATIVE_1 = "ca-app-pub-3724761765386923/8547643506"
     private const val PROD_NEARBY_NATIVE_2 = "ca-app-pub-3724761765386923/8512497836"
+    private const val PROD_TAPS_NATIVE = "ca-app-pub-3724761765386923/4957230356"
 
     fun nearbyNativeUnit1(): String =
         if (BuildConfig.DEBUG) TEST_NATIVE_UNIT_ID else PROD_NEARBY_NATIVE_1
 
     fun nearbyNativeUnit2(): String =
         if (BuildConfig.DEBUG) TEST_NATIVE_UNIT_ID else PROD_NEARBY_NATIVE_2
+
+    fun tapsNativeUnit(): String =
+        if (BuildConfig.DEBUG) TEST_NATIVE_UNIT_ID else PROD_TAPS_NATIVE
 }
 
 @Composable

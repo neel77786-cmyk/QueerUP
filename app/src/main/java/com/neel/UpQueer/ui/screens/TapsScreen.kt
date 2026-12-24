@@ -59,6 +59,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.neel.UpQueer.R
+import com.neel.UpQueer.ads.NativeAdUnits
+import com.neel.UpQueer.ads.NativeAdvancedAdCard
+import com.neel.UpQueer.ads.rememberNativeAd
 import com.neel.UpQueer.data.DiscoveryProfile
 import com.neel.UpQueer.data.LocationCoords
 import com.neel.UpQueer.data.TapRecord
@@ -118,6 +121,7 @@ fun TapsScreen(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+    val tapsNativeAd = rememberNativeAd(NativeAdUnits.tapsNativeUnit())
 
     Column(modifier = modifier.fillMaxSize()) {
         // Top Taps / Viewed switcher
@@ -238,8 +242,10 @@ fun TapsScreen(
                                 color = MaterialTheme.colorScheme.tertiary
                             )
                         }
+                        val firstRow = activeReceived.take(3)
+                        val restRows = activeReceived.drop(3)
                         itemsIndexed(
-                            items = activeReceived,
+                            items = firstRow,
                             key = { _, (_, profile) -> "in_view_${profile.userId}" }
                         ) { index, (_, profile) ->
                             // First (newest) viewer is clear; all subsequent viewers are blurred
@@ -256,6 +262,28 @@ fun TapsScreen(
                                 }
                             )
                         }
+                        tapsNativeAd?.let { ad ->
+                            item(
+                                key = "viewed_native_ad",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                NativeAdvancedAdCard(nativeAd = ad)
+                            }
+                        }
+                        if (restRows.isNotEmpty()) {
+                            itemsIndexed(
+                                items = restRows,
+                                key = { _, (_, profile) -> "in_view_rest_${profile.userId}" }
+                            ) { idx, (_, profile) ->
+                                ViewedGridCard(
+                                    profile = profile,
+                                    isBlurred = true,
+                                    myLocation = myLocation,
+                                    unitSystem = unitSystem,
+                                    onClick = {}
+                                )
+                            }
+                        }
                     }
 
                     if (activeSent.isNotEmpty()) {
@@ -267,17 +295,54 @@ fun TapsScreen(
                                 modifier = Modifier.padding(top = 6.dp)
                             )
                         }
-                        items(
-                            items = activeSent,
-                            key = { (_, profile) -> "out_view_${profile.userId}" }
-                        ) { (_, profile) ->
-                            ViewedGridCard(
-                                profile = profile,
-                                isBlurred = false,
-                                myLocation = myLocation,
-                                unitSystem = unitSystem,
-                                onClick = { onProfileClick(profile) }
-                            )
+                        if (activeReceived.isEmpty()) {
+                            val sentFirstRow = activeSent.take(3)
+                            val sentRestRows = activeSent.drop(3)
+                            items(
+                                items = sentFirstRow,
+                                key = { (_, profile) -> "out_view_${profile.userId}" }
+                            ) { (_, profile) ->
+                                ViewedGridCard(
+                                    profile = profile,
+                                    isBlurred = false,
+                                    myLocation = myLocation,
+                                    unitSystem = unitSystem,
+                                    onClick = { onProfileClick(profile) }
+                                )
+                            }
+                            tapsNativeAd?.let { ad ->
+                                item(
+                                    key = "viewed_native_ad_sent",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    NativeAdvancedAdCard(nativeAd = ad)
+                                }
+                            }
+                            items(
+                                items = sentRestRows,
+                                key = { (_, profile) -> "out_view_rest_${profile.userId}" }
+                            ) { (_, profile) ->
+                                ViewedGridCard(
+                                    profile = profile,
+                                    isBlurred = false,
+                                    myLocation = myLocation,
+                                    unitSystem = unitSystem,
+                                    onClick = { onProfileClick(profile) }
+                                )
+                            }
+                        } else {
+                            items(
+                                items = activeSent,
+                                key = { (_, profile) -> "out_view_${profile.userId}" }
+                            ) { (_, profile) ->
+                                ViewedGridCard(
+                                    profile = profile,
+                                    isBlurred = false,
+                                    myLocation = myLocation,
+                                    unitSystem = unitSystem,
+                                    onClick = { onProfileClick(profile) }
+                                )
+                            }
                         }
                     }
                 }
@@ -305,7 +370,27 @@ fun TapsScreen(
                                 color = MaterialTheme.colorScheme.tertiary
                             )
                         }
-                        items(activeReceived, key = { (_, profile) -> "in_${selectedTab}_${profile.userId}" }) { (tap, profile) ->
+                        val firstChunk = activeReceived.take(1)
+                        val restChunk = activeReceived.drop(1)
+                        items(firstChunk, key = { (_, profile) -> "in_${selectedTab}_${profile.userId}" }) { (tap, profile) ->
+                            val isViewOnly = tap.fromName.endsWith("|VIEW")
+                            val viewerId = profile.userIdTag.ifBlank { profile.userId.take(8) }
+                            TapRowCard(
+                                profile = profile,
+                                badgeText = if (isViewOnly) "You viewed by $viewerId" else "🔥 Tapped / Liked you",
+                                isViewOnly = isViewOnly,
+                                viewerId = viewerId,
+                                myLocation = myLocation,
+                                unitSystem = unitSystem,
+                                onClick = { onProfileClick(profile) }
+                            )
+                        }
+                        tapsNativeAd?.let { ad ->
+                            item(key = "taps_native_ad") {
+                                NativeAdvancedAdCard(nativeAd = ad)
+                            }
+                        }
+                        items(restChunk, key = { (_, profile) -> "in_rest_${selectedTab}_${profile.userId}" }) { (tap, profile) ->
                             val isViewOnly = tap.fromName.endsWith("|VIEW")
                             val viewerId = profile.userIdTag.ifBlank { profile.userId.take(8) }
                             TapRowCard(
@@ -329,18 +414,54 @@ fun TapsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        items(activeSent, key = { (_, profile) -> "out_${selectedTab}_${profile.userId}" }) { (tap, profile) ->
-                            val isViewOnly = tap.fromName.endsWith("|VIEW")
-                            val viewerId = profile.userIdTag.ifBlank { profile.userId.take(8) }
-                            TapRowCard(
-                                profile = profile,
-                                badgeText = if (isViewOnly) "You viewed $viewerId" else "🔥 Tap sent",
-                                isViewOnly = isViewOnly,
-                                viewerId = viewerId,
-                                myLocation = myLocation,
-                                unitSystem = unitSystem,
-                                onClick = { onProfileClick(profile) }
-                            )
+                        if (activeReceived.isEmpty()) {
+                            val sentFirst = activeSent.take(1)
+                            val sentRest = activeSent.drop(1)
+                            items(sentFirst, key = { (_, profile) -> "out_${selectedTab}_${profile.userId}" }) { (tap, profile) ->
+                                val isViewOnly = tap.fromName.endsWith("|VIEW")
+                                val viewerId = profile.userIdTag.ifBlank { profile.userId.take(8) }
+                                TapRowCard(
+                                    profile = profile,
+                                    badgeText = if (isViewOnly) "You viewed $viewerId" else "🔥 Tap sent",
+                                    isViewOnly = isViewOnly,
+                                    viewerId = viewerId,
+                                    myLocation = myLocation,
+                                    unitSystem = unitSystem,
+                                    onClick = { onProfileClick(profile) }
+                                )
+                            }
+                            tapsNativeAd?.let { ad ->
+                                item(key = "taps_native_ad_sent") {
+                                    NativeAdvancedAdCard(nativeAd = ad)
+                                }
+                            }
+                            items(sentRest, key = { (_, profile) -> "out_rest_${selectedTab}_${profile.userId}" }) { (tap, profile) ->
+                                val isViewOnly = tap.fromName.endsWith("|VIEW")
+                                val viewerId = profile.userIdTag.ifBlank { profile.userId.take(8) }
+                                TapRowCard(
+                                    profile = profile,
+                                    badgeText = if (isViewOnly) "You viewed $viewerId" else "🔥 Tap sent",
+                                    isViewOnly = isViewOnly,
+                                    viewerId = viewerId,
+                                    myLocation = myLocation,
+                                    unitSystem = unitSystem,
+                                    onClick = { onProfileClick(profile) }
+                                )
+                            }
+                        } else {
+                            items(activeSent, key = { (_, profile) -> "out_${selectedTab}_${profile.userId}" }) { (tap, profile) ->
+                                val isViewOnly = tap.fromName.endsWith("|VIEW")
+                                val viewerId = profile.userIdTag.ifBlank { profile.userId.take(8) }
+                                TapRowCard(
+                                    profile = profile,
+                                    badgeText = if (isViewOnly) "You viewed $viewerId" else "🔥 Tap sent",
+                                    isViewOnly = isViewOnly,
+                                    viewerId = viewerId,
+                                    myLocation = myLocation,
+                                    unitSystem = unitSystem,
+                                    onClick = { onProfileClick(profile) }
+                                )
+                            }
                         }
                     }
                 }
