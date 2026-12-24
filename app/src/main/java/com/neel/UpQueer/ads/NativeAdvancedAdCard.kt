@@ -7,11 +7,13 @@ import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.google.android.gms.ads.nativead.AdChoicesView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -130,7 +132,6 @@ fun NativeAdvancedAdCard(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp)
         )
     }
 }
@@ -144,6 +145,9 @@ private fun dp(context: Context, value: Int): Int =
 
 private fun buildNativeAdView(context: Context): NativeAdView {
     val adView = NativeAdView(context).apply {
+        clipChildren = true
+        clipToPadding = true
+        setPadding(dp(context, 10), dp(context, 10), dp(context, 10), dp(context, 10))
         layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
@@ -152,13 +156,15 @@ private fun buildNativeAdView(context: Context): NativeAdView {
 
     val root = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
+        clipChildren = true
+        clipToPadding = true
         layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
     }
 
-    // Header row: Icon + [Ad badge + Headline + Advertiser]
+    // Header row: Icon + [Ad badge + Headline + Body] + AdChoicesView
     val header = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -169,7 +175,7 @@ private fun buildNativeAdView(context: Context): NativeAdView {
     }
 
     val iconView = ImageView(context).apply {
-        id = android.R.id.icon
+        id = View.generateViewId()
         scaleType = ImageView.ScaleType.CENTER_CROP
         layoutParams = LinearLayout.LayoutParams(dp(context, 40), dp(context, 40)).apply {
             marginEnd = dp(context, 10)
@@ -203,7 +209,7 @@ private fun buildNativeAdView(context: Context): NativeAdView {
     topLine.addView(adBadge)
 
     val headlineView = TextView(context).apply {
-        id = android.R.id.text1
+        id = View.generateViewId()
         textSize = 14f
         setTypeface(typeface, Typeface.BOLD)
         maxLines = 1
@@ -211,10 +217,22 @@ private fun buildNativeAdView(context: Context): NativeAdView {
         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
     }
     topLine.addView(headlineView)
+
+    val adChoicesView = AdChoicesView(context).apply {
+        id = View.generateViewId()
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            marginStart = dp(context, 6)
+        }
+    }
+    topLine.addView(adChoicesView)
+
     titleCol.addView(topLine)
 
     val bodyView = TextView(context).apply {
-        id = android.R.id.text2
+        id = View.generateViewId()
         textSize = 12f
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
@@ -231,7 +249,8 @@ private fun buildNativeAdView(context: Context): NativeAdView {
 
     // MediaView (compact 140dp height)
     val mediaView = MediaView(context).apply {
-        id = android.R.id.content
+        id = View.generateViewId()
+        setImageScaleType(ImageView.ScaleType.FIT_CENTER)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             dp(context, 140)
@@ -243,13 +262,16 @@ private fun buildNativeAdView(context: Context): NativeAdView {
 
     // Call to Action Button
     val ctaButton = Button(context).apply {
-        id = android.R.id.button1
+        id = View.generateViewId()
         isAllCaps = false
+        minHeight = 0
+        minimumHeight = 0
+        setPadding(dp(context, 12), dp(context, 8), dp(context, 12), dp(context, 8))
         textSize = 13f
         setTypeface(typeface, Typeface.BOLD)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(context, 40)
+            dp(context, 42)
         ).apply {
             topMargin = dp(context, 8)
         }
@@ -257,6 +279,7 @@ private fun buildNativeAdView(context: Context): NativeAdView {
     root.addView(ctaButton)
 
     adView.addView(root)
+    adView.adChoicesView = adChoicesView
     adView.iconView = iconView
     adView.headlineView = headlineView
     adView.bodyView = bodyView
@@ -320,5 +343,9 @@ private fun bindNativeAdView(
         }
     }
 
-    adView.setNativeAd(nativeAd)
+    if (adView.tag !== nativeAd) {
+        adView.tag = nativeAd
+        adView.setNativeAd(nativeAd)
+        adView.post { adView.requestLayout() }
+    }
 }
