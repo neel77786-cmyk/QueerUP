@@ -297,16 +297,21 @@ fun TapsScreen(
                         if (activeReceived.isEmpty()) {
                             val sentFirstRow = activeSent.take(3)
                             val sentRestRows = activeSent.drop(3)
-                            items(
+                            itemsIndexed(
                                 items = sentFirstRow,
-                                key = { (_, profile) -> "out_view_${profile.userId}" }
-                            ) { (_, profile) ->
+                                key = { _, (_, profile) -> "out_view_${profile.userId}" }
+                            ) { index, (_, profile) ->
+                                val isBlurred = index > 0
                                 ViewedGridCard(
                                     profile = profile,
-                                    isBlurred = false,
+                                    isBlurred = isBlurred,
                                     myLocation = myLocation,
                                     unitSystem = unitSystem,
-                                    onClick = { onProfileClick(profile) }
+                                    onClick = {
+                                        if (!isBlurred) {
+                                            onProfileClick(profile)
+                                        }
+                                    }
                                 )
                             }
                             tapsNativeAd?.let { ad ->
@@ -323,10 +328,10 @@ fun TapsScreen(
                             ) { (_, profile) ->
                                 ViewedGridCard(
                                     profile = profile,
-                                    isBlurred = false,
+                                    isBlurred = true,
                                     myLocation = myLocation,
                                     unitSystem = unitSystem,
-                                    onClick = { onProfileClick(profile) }
+                                    onClick = {}
                                 )
                             }
                         } else {
@@ -336,10 +341,10 @@ fun TapsScreen(
                             ) { (_, profile) ->
                                 ViewedGridCard(
                                     profile = profile,
-                                    isBlurred = false,
+                                    isBlurred = true,
                                     myLocation = myLocation,
                                     unitSystem = unitSystem,
-                                    onClick = { onProfileClick(profile) }
+                                    onClick = {}
                                 )
                             }
                         }
