@@ -328,25 +328,27 @@ fun SecretSpaceScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
-                                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 ProfileAvatar(
                                     initials = myProfile.initials.ifBlank { "QU" },
                                     gradientIndex = myProfile.gradientIndex.toInt(),
                                     avatarBase64 = myProfile.avatarBase64,
                                     online = myProfile.online,
-                                    size = 68.dp,
+                                    size = 64.dp,
                                     cornerRadius = 18.dp
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .align(Alignment.CenterVertically)
+                                ) {
                                     Text(
                                         text = "${myProfile.displayName}, ${myProfile.age}",
                                         style = MaterialTheme.typography.titleLarge,
@@ -371,101 +373,25 @@ fun SecretSpaceScreen(
                                         modifier = Modifier.padding(top = 4.dp)
                                     )
                                 }
+                                IconButton(
+                                    onClick = onEditProfile,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .testTag("profile_edit_pen_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "Edit Profile",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                             if (myProfile.bio.isNotBlank()) {
                                 Text(
                                     text = myProfile.bio,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Button(
-                                onClick = onEditProfile,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Edit,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Edit Profile")
-                            }
-
-                            var showBlockedDialog by remember { mutableStateOf(false) }
-                            OutlinedButton(
-                                onClick = { showBlockedDialog = true },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(42.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Block,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Blocked Users (${blockedProfiles.size})")
-                            }
-
-                            if (showBlockedDialog) {
-                                AlertDialog(
-                                    onDismissRequest = { showBlockedDialog = false },
-                                    title = { Text("Blocked Users (${blockedProfiles.size})") },
-                                    text = {
-                                        if (blockedProfiles.isEmpty()) {
-                                            Text("No blocked users yet.")
-                                        } else {
-                                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                blockedProfiles.forEach { blocked ->
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.SpaceBetween
-                                                    ) {
-                                                        Row(
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            modifier = Modifier.weight(1f)
-                                                        ) {
-                                                            ProfileAvatar(
-                                                                initials = blocked.initials.ifBlank { "QU" },
-                                                                gradientIndex = blocked.gradientIndex.toInt(),
-                                                                avatarBase64 = blocked.avatarBase64,
-                                                                online = null,
-                                                                size = 38.dp
-                                                            )
-                                                            Spacer(modifier = Modifier.width(10.dp))
-                                                            Column {
-                                                                Text(
-                                                                    text = blocked.displayName.ifBlank { "Member" },
-                                                                    style = MaterialTheme.typography.bodyMedium
-                                                                )
-                                                                if (blocked.userIdTag.isNotBlank()) {
-                                                                    Text(
-                                                                        text = blocked.userIdTag,
-                                                                        style = MaterialTheme.typography.labelSmall,
-                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                        TextButton(onClick = { onUnblockUser(blocked.userId) }) {
-                                                            Text("Unblock")
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
-                                    confirmButton = {
-                                        TextButton(onClick = { showBlockedDialog = false }) {
-                                            Text("Close")
-                                        }
-                                    }
                                 )
                             }
                         }
