@@ -17,7 +17,8 @@ object ImageUtils {
         context: Context,
         uri: Uri,
         maxDimension: Int = 640,
-        quality: Int = 72
+        quality: Int = 72,
+        maxBase64Length: Int = 460_000
     ): String? = withContext(Dispatchers.IO) {
         try {
             val resolver = context.contentResolver
@@ -45,12 +46,19 @@ object ImageUtils {
             val scaled = scaleDown(decoded, maxDimension)
             if (scaled !== decoded) decoded.recycle()
 
-            val output = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, quality, output)
+            var currentQuality = quality.coerceIn(40, 95)
+            var encoded: String
+            while (true) {
+                val output = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, currentQuality, output)
+                encoded = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+                if (encoded.length <= maxBase64Length || currentQuality <= 50) {
+                    break
+                }
+                currentQuality = (currentQuality - 10).coerceAtLeast(50)
+            }
             scaled.recycle()
-
-            val bytes = output.toByteArray()
-            Base64.encodeToString(bytes, Base64.NO_WRAP)
+            encoded
         } catch (_: Exception) {
             null
         }

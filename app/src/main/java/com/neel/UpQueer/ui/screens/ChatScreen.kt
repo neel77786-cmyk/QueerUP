@@ -233,7 +233,13 @@ fun ChatScreen(
     ) { uri ->
         if (uri != null && quickGallery.size < 12) {
             scope.launch {
-                val encoded = ImageUtils.encodeUriToBase64Jpeg(context, uri, maxDimension = 480, quality = 60)
+                val encoded = ImageUtils.encodeUriToBase64Jpeg(
+                    context = context,
+                    uri = uri,
+                    maxDimension = 720,
+                    quality = 78,
+                    maxBase64Length = 75_000
+                )
                 if (encoded != null && quickGallery.size < 12) {
                     quickGallery.add(encoded)
                     quickGalleryPrefs.edit()
@@ -258,7 +264,13 @@ fun ChatScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val encoded = ImageUtils.encodeUriToBase64Jpeg(context, uri, maxDimension = 480, quality = 60)
+                val encoded = ImageUtils.encodeUriToBase64Jpeg(
+                    context = context,
+                    uri = uri,
+                    maxDimension = 1280,
+                    quality = 88,
+                    maxBase64Length = 460_000
+                )
                 if (encoded != null) {
                     onSendPhotoBase64(encoded)
                 }
