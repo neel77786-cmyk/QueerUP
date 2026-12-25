@@ -295,17 +295,48 @@ fun onGoogleSignInClicked(
                 credentialManager.getCredential(activity, request).credential
             } catch (e: GetCredentialCancellationException) {
                 val msg = e.message.orEmpty()
-                if (msg.contains("reauth failed", ignoreCase = true) || msg.contains("[16]")) {
-                    Log.w(TAG, "Credential Manager hit [16] reauth failed: $msg")
-                    onAuthError("Google Sign-In reauth failed ([16]). Please verify Google Web Client ID in Firebase Console.")
+                if (msg.contains("reauth failed", ignoreCase = true) || msg.contains("[16]") || msg.contains("16")) {
+                    Log.w(TAG, "GetSignInWithGoogleOption returned reauth error [16], clearing state and trying GetGoogleIdOption fallback: $msg")
+                    try {
+                        credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                    } catch (_: Exception) {}
+
+                    val fallbackGoogleIdOption = GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(false)
+                        .setServerClientId(clientId)
+                        .setAutoSelectEnabled(false)
+                        .build()
+                    val fallbackReq = GetCredentialRequest.Builder()
+                        .addCredentialOption(fallbackGoogleIdOption)
+                        .build()
+
+                    try {
+                        credentialManager.getCredential(activity, fallbackReq).credential
+                    } catch (fallbackErr: GetCredentialCancellationException) {
+                        val fbMsg = fallbackErr.message.orEmpty()
+                        if (fbMsg.contains("reauth failed", ignoreCase = true) || fbMsg.contains("[16]") || fbMsg.contains("16")) {
+                            Log.w(TAG, "Fallback Google ID option also returned reauth error [16]")
+                            onAuthError("Google Sign-In failed ([16]). Please verify Play Console SHA-1 key in Firebase Console.")
+                        } else {
+                            onAuthCancelled()
+                        }
+                        return@launch
+                    }
                 } else {
                     onAuthCancelled()
+                    return@launch
                 }
-                return@launch
             } catch (e: NoCredentialException) {
-                Log.w(TAG, "No Google account available on device: ${e.message}", e)
-                onAuthError("No Google account found on this device. Please check your Google accounts or use Email / OTP login.")
-                return@launch
+                Log.w(TAG, "GetSignInWithGoogleOption returned NoCredentialException, trying GetGoogleIdOption fallback: ${e.message}")
+                val fallbackGoogleIdOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackReq = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackGoogleIdOption)
+                    .build()
+                credentialManager.getCredential(activity, fallbackReq).credential
             }
 
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
