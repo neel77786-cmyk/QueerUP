@@ -46,7 +46,7 @@
       "client_info": {
         "mobilesdk_app_id": "1:504446608107:android:b6e8b9f5e582db1f5d14ae",
         "android_client_info": {
-          "package_name": "com.neel.UpQueer"
+          "package_name": "com.aistudio.queerup.xq7mzk"
         }
       },
       "oauth_client": [
@@ -54,7 +54,7 @@
           "client_id": "504446608107-1qe7c3gf6rqgpdl8teo9roiiq7f6cvr5.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.neel.UpQueer",
+            "package_name": "com.aistudio.queerup.xq7mzk",
             "certificate_hash": "117e750444d66ebb9dac60e287f15cbd572332c6"
           }
         },
@@ -130,6 +130,14 @@
           "android_info": {
             "package_name": "com.neel.queerup",
             "certificate_hash": "40e900a447976073c35e77ea630ff118813098a9"
+          }
+        },
+        {
+          "client_id": "504446608107-ic96lbucarca9b2nk3ehm8grfe973kc6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.neel.queerup",
+            "certificate_hash": "8d83eea7f59f66bbba393f6c0401dc2499b1a48f"
           }
         },
         {
