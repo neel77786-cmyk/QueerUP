@@ -8,7 +8,7 @@ import com.neel.UpQueer.BuildConfig
  */
 object AboutLegalConfig {
     const val PRIVACY_POLICY_URL = "[OFFICIAL_PRIVACY_POLICY_URL]"
-    const val TERMS_URL = "[OFFICIAL_TERMS_OF_SERVICE_URL]"
+    const val TERMS_URL = "https://www.termsfeed.com/live/4b0f1693-b244-4c95-b6d5-a3744a6a8c07"
     const val ACCOUNT_DELETION_URL = "[OFFICIAL_ACCOUNT_DELETION_URL]"
     const val SUPPORT_EMAIL = "[OFFICIAL_SUPPORT_EMAIL]"
     const val SUPPORT_WEBSITE_URL = "[OFFICIAL_SUPPORT_URL]"
@@ -143,7 +143,6 @@ object AboutLegalContent {
             paragraphs = listOf(
                 "• App Name: QueerUp",
                 "• App Version: ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
-                "• Package ID: ${BuildConfig.APPLICATION_ID}",
                 "• Developer / Publisher: ${AboutLegalConfig.DEVELOPER_ENTITY}",
                 "• Contact Address: ${AboutLegalConfig.DEVELOPER_ADDRESS}"
             )

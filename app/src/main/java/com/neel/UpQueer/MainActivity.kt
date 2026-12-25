@@ -194,18 +194,6 @@ fun AppContent(
         showWelcome = false
     }
 
-    LaunchedEffect(Unit) {
-        if (auth.currentUser == null) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = {},
-                onUnauthenticated = {},
-                scope = scope
-            )
-        }
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
         val user = currentUser
         if (user == null) {

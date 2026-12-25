@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,9 +31,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -95,10 +100,10 @@ fun attemptAutoSignIn(
         return
     }
     val clientId = try {
-        context.getString(R.string.default_web_client_id)
+        val id = context.getString(R.string.default_web_client_id)
+        if (id.isNotBlank()) id else "504446608107-8sltcifq6n3jfvbneacpegggv6821ois.apps.googleusercontent.com"
     } catch (_: Exception) {
-        onUnauthenticated()
-        return
+        "504446608107-8sltcifq6n3jfvbneacpegggv6821ois.apps.googleusercontent.com"
     }
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
@@ -133,8 +138,9 @@ fun GoogleSignInButton(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(activity, context) { CredentialManager.create(activity ?: context) }
     var isLoading by remember { mutableStateOf(false) }
 
     Button(
@@ -157,10 +163,12 @@ fun GoogleSignInButton(
         },
         enabled = !isLoading,
         shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, Color(0xFFDADCE0)),
         colors = ButtonDefaults.buttonColors(
-            containerColor = BeetPrimary,
-            contentColor = Color.White,
-            disabledContainerColor = BeetPrimary.copy(alpha = 0.6f)
+            containerColor = Color.White,
+            contentColor = Color(0xFF1F1F1F),
+            disabledContainerColor = Color.White.copy(alpha = 0.85f),
+            disabledContentColor = Color(0xFF1F1F1F).copy(alpha = 0.6f)
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -170,7 +178,7 @@ fun GoogleSignInButton(
         if (isLoading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(22.dp),
-                color = Color.White,
+                color = Color(0xFF4285F4),
                 strokeWidth = 2.5.dp
             )
         } else {
@@ -178,19 +186,77 @@ fun GoogleSignInButton(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Login,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
+                GoogleColorLogoIcon(modifier = Modifier.size(22.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Text(
                     text = stringResource(R.string.sign_in_with_google),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color(0xFF1F1F1F)
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun GoogleColorLogoIcon(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val strokeWidth = size.minDimension * 0.21f
+        val inset = strokeWidth / 2f
+        val arcSize = androidx.compose.ui.geometry.Size(
+            size.width - strokeWidth,
+            size.height - strokeWidth
+        )
+        val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+
+        // Red (top-left to top-right)
+        drawArc(
+            color = Color(0xFFEA4335),
+            startAngle = -150f,
+            sweepAngle = 105f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+        )
+        // Yellow (left)
+        drawArc(
+            color = Color(0xFFFBBC05),
+            startAngle = 140f,
+            sweepAngle = 70f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+        )
+        // Green (bottom)
+        drawArc(
+            color = Color(0xFF34A853),
+            startAngle = 45f,
+            sweepAngle = 95f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+        )
+        // Blue (right arc + horizontal bar)
+        drawArc(
+            color = Color(0xFF4285F4),
+            startAngle = -5f,
+            sweepAngle = 55f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+        )
+        val midY = size.height / 2f
+        drawLine(
+            color = Color(0xFF4285F4),
+            start = androidx.compose.ui.geometry.Offset(size.width * 0.50f, midY),
+            end = androidx.compose.ui.geometry.Offset(size.width - inset * 0.35f, midY),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Butt
+        )
     }
 }
 
@@ -207,51 +273,63 @@ fun onGoogleSignInClicked(
         return
     }
     val clientId = try {
-        context.getString(R.string.default_web_client_id)
+        val id = context.getString(R.string.default_web_client_id).trim()
+        if (id.isNotBlank()) id else "504446608107-8sltcifq6n3jfvbneacpegggv6821ois.apps.googleusercontent.com"
     } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
-        return
+        "504446608107-8sltcifq6n3jfvbneacpegggv6821ois.apps.googleusercontent.com"
     }
-    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val primaryRequest = GetCredentialRequest.Builder()
-        .addCredentialOption(signInOption)
-        .build()
 
-    val fallbackGoogleIdOption = GetGoogleIdOption.Builder()
-        .setFilterByAuthorizedAccounts(false)
-        .setServerClientId(clientId)
-        .setAutoSelectEnabled(false)
-        .build()
-    val fallbackRequest = GetCredentialRequest.Builder()
-        .addCredentialOption(fallbackGoogleIdOption)
+    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(signInOption)
         .build()
 
     scope.launch {
         try {
+            // Preemptively clear stale credential state to avoid cached reauth errors [16]
+            try {
+                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+            } catch (_: Exception) {}
+
             val cred = try {
-                credentialManager.getCredential(activity, primaryRequest).credential
+                credentialManager.getCredential(activity, request).credential
             } catch (e: GetCredentialCancellationException) {
-                throw e
-            } catch (primaryErr: GetCredentialException) {
-                Log.w(TAG, "Primary GetSignInWithGoogleOption failed, trying GetGoogleIdOption fallback: ${primaryErr.message}")
-                credentialManager.getCredential(activity, fallbackRequest).credential
+                val msg = e.message.orEmpty()
+                if (msg.contains("reauth failed", ignoreCase = true) || msg.contains("[16]")) {
+                    Log.w(TAG, "Credential Manager hit [16] reauth failed: $msg")
+                    onAuthError("Google Sign-In reauth failed ([16]). Please verify Google Web Client ID in Firebase Console.")
+                } else {
+                    onAuthCancelled()
+                }
+                return@launch
+            } catch (e: NoCredentialException) {
+                Log.w(TAG, "No Google account available on device: ${e.message}", e)
+                onAuthError("No Google account found on this device. Please check your Google accounts or use Email / OTP login.")
+                return@launch
             }
+
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                if (token.isBlank()) {
+                    onAuthError("Google returned an empty ID token. Please try again.")
+                    return@launch
+                }
+                withContext(NonCancellable) {
+                    Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                }
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected credential type returned")
+                onAuthError("Unexpected credential type returned: ${cred.type}")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}")
             onAuthCancelled()
         } catch (e: NoCredentialException) {
             Log.w(TAG, "No Google account available on device: ${e.message}", e)
-            onAuthError("No Google account found on this device. Please add a Google account or use Email / OTP login.")
+            onAuthError("No Google account found on this device. Please check your Google accounts or use Email / OTP login.")
         } catch (e: GetCredentialException) {
-            Log.e(TAG, "Credential Manager error during Google Sign-In", e)
-            onAuthError(e.localizedMessage ?: "Google Sign-In failed. Please try again.")
+            Log.e(TAG, "Credential Manager error during Google Sign-In: type=${e.type}, msg=${e.message}", e)
+            onAuthError(e.localizedMessage ?: "Google Sign-In failed (${e.type}). Please try again.")
         } catch (e: FirebaseAuthUserCollisionException) {
             Log.w(TAG, "Account collision during Google Sign-In", e)
             onAuthError("An account already exists with this email. Please sign in with your existing method first.")

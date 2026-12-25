@@ -174,6 +174,7 @@ fun AuthScreen(
             when (step) {
                 AuthStep.WELCOME -> {
                     WelcomeScreen(
+                        errorMessage = errorMessage,
                         onNavigateToSignIn = {
                             resetState()
                             currentStep = AuthStep.SIGN_IN
@@ -182,7 +183,10 @@ fun AuthScreen(
                             resetState()
                             currentStep = AuthStep.CREATE_ACCOUNT
                         },
-                        onAuthSuccess = onAuthSuccess,
+                        onAuthSuccess = {
+                            errorMessage = null
+                            onAuthSuccess()
+                        },
                         onAuthError = { errorMessage = it },
                         onOpenPolicy = { activePolicyTab = it }
                     )
@@ -382,6 +386,7 @@ fun AuthScreen(
 
 @Composable
 private fun WelcomeScreen(
+    errorMessage: String? = null,
     onNavigateToSignIn: () -> Unit,
     onNavigateToCreateAccount: () -> Unit,
     onAuthSuccess: () -> Unit,
@@ -541,6 +546,17 @@ private fun WelcomeScreen(
                     onAuthSuccess = onAuthSuccess,
                     onAuthError = onAuthError
                 )
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
