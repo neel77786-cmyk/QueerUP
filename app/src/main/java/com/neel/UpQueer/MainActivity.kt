@@ -135,6 +135,7 @@ const val ROUTE_SECRET = "secret"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_EMAIL_OTP = "email_otp"
 const val ROUTE_ADMIN_REPORTS = "admin_reports"
+const val ROUTE_ABOUT_LEGAL = "about_legal"
 const val ROUTE_VIDEO_CALL = "video_call/{peerUid}/{callId}/{isOutgoing}"
 
 fun videoCallRoute(peerUid: String, callId: String, isOutgoing: Boolean) =
@@ -328,6 +329,7 @@ private fun AuthenticatedQueerUpApp(
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
     val adminReportsState by viewModel.adminReportsState.collectAsStateWithLifecycle()
     val isSubmittingReport by viewModel.isSubmittingReport.collectAsStateWithLifecycle()
+    val isDeletingAccount by viewModel.isDeletingAccount.collectAsStateWithLifecycle()
     val pendingReportCount = remember(isAdmin, adminReportsState) {
         if (!isAdmin) 0
         else (adminReportsState as? UiState.Success)?.data?.count { it.status == "pending" } ?: 0
@@ -1003,6 +1005,21 @@ private fun AuthenticatedQueerUpApp(
                                                 viewModel.refreshAdminReports()
                                                 navController.navigate(ROUTE_ADMIN_REPORTS)
                                             }
+                                        },
+                                        onOpenAboutLegal = {
+                                            navController.navigate(ROUTE_ABOUT_LEGAL)
+                                        }
+                                    )
+                                }
+
+                                composable(ROUTE_ABOUT_LEGAL) {
+                                    com.neel.UpQueer.ui.screens.AboutLegalScreen(
+                                        onBack = { navController.popBackStack() },
+                                        isDeletingAccount = isDeletingAccount,
+                                        onDeleteAccount = {
+                                            viewModel.deleteMyAccount {
+                                                onSignOut()
+                                            }
                                         }
                                     )
                                 }
@@ -1269,6 +1286,25 @@ private fun AuthenticatedQueerUpApp(
                         }
                     }
                 }
+            }
+
+            // Post-login Community Growth Welcome Popup (auto-disables once 300+ profiles exist)
+            var hasShownCommunityWelcome by remember(viewModel.currentUserId) { mutableStateOf(false) }
+            var showCommunityWelcome by remember(viewModel.currentUserId) { mutableStateOf(false) }
+            LaunchedEffect(allProfilesState, myProfileState) {
+                val myProf = (myProfileState as? UiState.Success)?.data
+                val profilesList = (allProfilesState as? UiState.Success)?.data
+                if (!hasShownCommunityWelcome && myProf != null && profilesList != null) {
+                    hasShownCommunityWelcome = true
+                    if (profilesList.size < 300) {
+                        showCommunityWelcome = true
+                    }
+                }
+            }
+            if (showCommunityWelcome) {
+                com.neel.UpQueer.ui.components.CommunityWelcomeDialog(
+                    onDismiss = { showCommunityWelcome = false }
+                )
             }
 
             // Profile Detail Dialog

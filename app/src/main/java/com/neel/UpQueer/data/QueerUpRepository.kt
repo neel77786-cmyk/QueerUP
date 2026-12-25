@@ -1158,6 +1158,35 @@ class QueerUpRepository(
         }
     }
 
+    suspend fun deleteMyAccount(): Result<Unit> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        val uid = user.uid
+        return try {
+            // 1. Delete owner-only secret_photos subcollection docs
+            val photosSnap = db.collection("users").document(uid).collection("secret_photos").get().await()
+            if (!photosSnap.isEmpty) {
+                val batch = db.batch()
+                photosSnap.documents.forEach { doc -> batch.delete(doc.reference) }
+                batch.commit().await()
+            }
+            // 2. Delete public profile and private user settings docs
+            db.collection("profiles").document(uid).delete().await()
+            db.collection("users").document(uid).delete().await()
+            // 3. Delete Firebase Auth account (may require recent login)
+            user.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException) {
+            Result.failure(
+                IllegalStateException("For security, please log out and log back in before deleting your account.")
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     private fun logStreamError(error: Throwable, op: OperationType, path: String, expectedUid: String) {
         val firestoreError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()

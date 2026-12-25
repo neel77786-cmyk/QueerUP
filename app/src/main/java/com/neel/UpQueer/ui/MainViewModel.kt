@@ -925,6 +925,22 @@ class QueerUpViewModel(
         }
     }
 
+    fun deleteMyAccount(onDeleted: () -> Unit) {
+        if (_isDeletingAccount.value) return
+        _isDeletingAccount.value = true
+        viewModelScope.launch {
+            repository.deleteMyAccount()
+                .onSuccess {
+                    _isDeletingAccount.value = false
+                    onDeleted()
+                }
+                .onFailure { err ->
+                    _isDeletingAccount.value = false
+                    _actionError.value = err.localizedMessage ?: "Failed to delete account."
+                }
+        }
+    }
+
     private fun startSecretAutoLockCountdown() {
         secretLockTimerJob?.cancel()
         _secretSecondsLeft.value = 60
@@ -953,6 +969,9 @@ class QueerUpViewModel(
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
                 initialValue = UiState.Loading
             )
+
+    private val _isDeletingAccount = MutableStateFlow(false)
+    val isDeletingAccount: StateFlow<Boolean> = _isDeletingAccount.asStateFlow()
 
     private companion object {
         const val TAG = "QueerUpVM"

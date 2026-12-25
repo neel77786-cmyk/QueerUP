@@ -38,6 +38,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import com.neel.UpQueer.R
 import com.neel.UpQueer.ui.theme.BeetPrimary
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -45,7 +47,9 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -209,13 +213,29 @@ fun onGoogleSignInClicked(
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
+    val primaryRequest = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)
+        .build()
+
+    val fallbackGoogleIdOption = GetGoogleIdOption.Builder()
+        .setFilterByAuthorizedAccounts(false)
+        .setServerClientId(clientId)
+        .setAutoSelectEnabled(false)
+        .build()
+    val fallbackRequest = GetCredentialRequest.Builder()
+        .addCredentialOption(fallbackGoogleIdOption)
         .build()
 
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(activity, request).credential
+            val cred = try {
+                credentialManager.getCredential(activity, primaryRequest).credential
+            } catch (e: GetCredentialCancellationException) {
+                throw e
+            } catch (primaryErr: GetCredentialException) {
+                Log.w(TAG, "Primary GetSignInWithGoogleOption failed, trying GetGoogleIdOption fallback: ${primaryErr.message}")
+                credentialManager.getCredential(activity, fallbackRequest).credential
+            }
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -226,6 +246,18 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
+        } catch (e: NoCredentialException) {
+            Log.w(TAG, "No Google account available on device: ${e.message}", e)
+            onAuthError("No Google account found on this device. Please add a Google account or use Email / OTP login.")
+        } catch (e: GetCredentialException) {
+            Log.e(TAG, "Credential Manager error during Google Sign-In", e)
+            onAuthError(e.localizedMessage ?: "Google Sign-In failed. Please try again.")
+        } catch (e: FirebaseAuthUserCollisionException) {
+            Log.w(TAG, "Account collision during Google Sign-In", e)
+            onAuthError("An account already exists with this email. Please sign in with your existing method first.")
+        } catch (e: FirebaseNetworkException) {
+            Log.w(TAG, "Network error during Google Sign-In", e)
+            onAuthError("Network error. Please check your internet connection and try again.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

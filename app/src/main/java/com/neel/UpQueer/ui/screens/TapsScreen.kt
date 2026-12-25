@@ -664,7 +664,7 @@ private fun ViewedGridCard(
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(
-                    text = if (isBlurred) "Blurred" else "${profile.displayName}, ${profile.age}",
+                    text = "${profile.displayName}, ${profile.age}",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 11.sp
@@ -674,7 +674,7 @@ private fun ViewedGridCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (isBlurred) "View hidden" else formatDistance(distance, unitSystem),
+                    text = formatDistance(distance, unitSystem),
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

@@ -645,15 +645,9 @@ private fun SignInScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "Welcome Back",
+                        text = "Welcome",
                         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Sign in with your registered email & password",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
                     )
 
                     Spacer(modifier = Modifier.height(20.dp))
@@ -776,6 +770,29 @@ private fun SignInScreen(
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
+                        Text(
+                            text = " OR ",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    GoogleSignInButton(
+                        onAuthSuccess = onAuthSuccess,
+                        onAuthError = onAuthError
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     TextButton(onClick = onNavigateToCreateAccount) {
                         Text(
