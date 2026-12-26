@@ -140,20 +140,19 @@ fun ChatsScreen(
     }
 
     val fetchedProfiles = remember { mutableStateMapOf<String, DiscoveryProfile>() }
-    val mergedProfilesByUid = remember(profilesByUid, fetchedProfiles.toMap()) {
-        fetchedProfiles + profilesByUid
-    }
 
-    val mergedRooms = remember(liveRooms, savedRoomsMap, mergedProfilesByUid) {
+    val mergedRooms = remember(liveRooms, savedRoomsMap, profilesByUid, fetchedProfiles.size) {
         val byId = LinkedHashMap<String, Pair<ChatRoom, DiscoveryProfile?>>()
         liveRooms?.forEach { room ->
             val peerUid = room.participants.firstOrNull { it != currentUserId } ?: return@forEach
-            byId[room.id] = room to (mergedProfilesByUid[peerUid] ?: savedRoomsMap[room.id]?.second)
+            byId[room.id] = room to (profilesByUid[peerUid] ?: fetchedProfiles[peerUid] ?: savedRoomsMap[room.id]?.second)
         }
         savedRoomsMap.forEach { (roomId, pair) ->
             if (!byId.containsKey(roomId)) {
                 val peerUid = pair.first.participants.firstOrNull { it != currentUserId }
-                val profile = if (peerUid != null) mergedProfilesByUid[peerUid] ?: pair.second else pair.second
+                val profile = if (peerUid != null) {
+                    profilesByUid[peerUid] ?: fetchedProfiles[peerUid] ?: pair.second
+                } else pair.second
                 byId[roomId] = pair.first to profile
             }
         }
@@ -163,7 +162,7 @@ fun ChatsScreen(
     LaunchedEffect(mergedRooms) {
         val missingUids = mergedRooms.mapNotNull { (room, prof) ->
             val pUid = room.participants.firstOrNull { it != currentUserId }
-            if (pUid != null && prof == null && !fetchedProfiles.containsKey(pUid)) pUid else null
+            if (pUid != null && (prof == null || prof.displayName.isBlank()) && !fetchedProfiles.containsKey(pUid)) pUid else null
         }.distinct()
         if (missingUids.isNotEmpty()) {
             val db = com.google.firebase.firestore.FirebaseFirestore.getInstance(
@@ -174,6 +173,21 @@ fun ChatsScreen(
                     .addOnSuccessListener { snap ->
                         snap.toObject(DiscoveryProfile::class.java)?.let { loaded ->
                             fetchedProfiles[pUid] = loaded
+                            val roomId = com.neel.UpQueer.data.getChatRoomId(currentUserId, pUid)
+                            val existingRoom = mergedRooms.firstOrNull { it.first.id == roomId }?.first
+                            if (existingRoom != null) {
+                                val obj = org.json.JSONObject().apply {
+                                    put("peerUid", pUid)
+                                    put("lastMessage", existingRoom.lastMessage)
+                                    put("lastSenderUid", existingRoom.lastSenderUid)
+                                    put("lastUpdatedMs", existingRoom.lastUpdated?.toDate()?.time ?: System.currentTimeMillis())
+                                    put("peerName", loaded.displayName)
+                                    put("peerAge", loaded.age)
+                                    put("peerInitials", loaded.initials)
+                                    put("peerGradientIndex", loaded.gradientIndex)
+                                }
+                                savedChatsPrefs.edit().putString(roomId, obj.toString()).apply()
+                            }
                         }
                     }
             }
@@ -186,7 +200,7 @@ fun ChatsScreen(
         val deletedAt = deletedChatTimestamps[room.id] ?: 0L
         val lastUpdatedMs = room.lastUpdated?.toDate()?.time ?: 0L
         if (deletedAt > 0L && room.lastUpdated != null && lastUpdatedMs <= deletedAt) return@mapNotNull null
-        room to (mergedProfilesByUid[peerUid] ?: cachedProfile)
+        room to (profilesByUid[peerUid] ?: fetchedProfiles[peerUid] ?: cachedProfile)
     }
 
     LazyColumn(
@@ -237,8 +251,9 @@ fun ChatsScreen(
             items(visibleRooms, key = { it.first.id }) { (room, peerProfile) ->
                 val peerUid = room.participants.first { it != currentUserId }
                 val peerName = peerProfile?.let {
-                    if (it.displayName.isNotBlank()) "${it.displayName}, ${it.age}" else it.userIdTag.ifBlank { "Member" }
-                } ?: "Member"
+                    if (it.displayName.isNotBlank()) "${it.displayName}, ${it.age}"
+                    else it.userIdTag.ifBlank { com.neel.UpQueer.data.generateUserTag(peerUid) }
+                } ?: com.neel.UpQueer.data.generateUserTag(peerUid)
                 val distanceText = peerProfile?.let {
                     formatDistance(computeDistanceMeters(myLocation, it.latitude, it.longitude), unitSystem)
                 } ?: "Nearby"
