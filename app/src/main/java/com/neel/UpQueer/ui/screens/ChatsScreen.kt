@@ -139,20 +139,45 @@ fun ChatsScreen(
         }
     }
 
-    val mergedRooms = remember(liveRooms, savedRoomsMap, profilesByUid) {
+    val fetchedProfiles = remember { mutableStateMapOf<String, DiscoveryProfile>() }
+    val mergedProfilesByUid = remember(profilesByUid, fetchedProfiles.toMap()) {
+        fetchedProfiles + profilesByUid
+    }
+
+    val mergedRooms = remember(liveRooms, savedRoomsMap, mergedProfilesByUid) {
         val byId = LinkedHashMap<String, Pair<ChatRoom, DiscoveryProfile?>>()
         liveRooms?.forEach { room ->
             val peerUid = room.participants.firstOrNull { it != currentUserId } ?: return@forEach
-            byId[room.id] = room to (profilesByUid[peerUid] ?: savedRoomsMap[room.id]?.second)
+            byId[room.id] = room to (mergedProfilesByUid[peerUid] ?: savedRoomsMap[room.id]?.second)
         }
         savedRoomsMap.forEach { (roomId, pair) ->
             if (!byId.containsKey(roomId)) {
                 val peerUid = pair.first.participants.firstOrNull { it != currentUserId }
-                val profile = if (peerUid != null) profilesByUid[peerUid] ?: pair.second else pair.second
+                val profile = if (peerUid != null) mergedProfilesByUid[peerUid] ?: pair.second else pair.second
                 byId[roomId] = pair.first to profile
             }
         }
         byId.values.sortedByDescending { (room, _) -> room.lastUpdated?.toDate()?.time ?: System.currentTimeMillis() }
+    }
+
+    LaunchedEffect(mergedRooms) {
+        val missingUids = mergedRooms.mapNotNull { (room, prof) ->
+            val pUid = room.participants.firstOrNull { it != currentUserId }
+            if (pUid != null && prof == null && !fetchedProfiles.containsKey(pUid)) pUid else null
+        }.distinct()
+        if (missingUids.isNotEmpty()) {
+            val db = com.google.firebase.firestore.FirebaseFirestore.getInstance(
+                context.getString(R.string.firestore_database_id)
+            )
+            missingUids.forEach { pUid ->
+                db.collection("profiles").document(pUid).get()
+                    .addOnSuccessListener { snap ->
+                        snap.toObject(DiscoveryProfile::class.java)?.let { loaded ->
+                            fetchedProfiles[pUid] = loaded
+                        }
+                    }
+            }
+        }
     }
 
     val visibleRooms = mergedRooms.mapNotNull { (room, cachedProfile) ->
@@ -161,7 +186,7 @@ fun ChatsScreen(
         val deletedAt = deletedChatTimestamps[room.id] ?: 0L
         val lastUpdatedMs = room.lastUpdated?.toDate()?.time ?: 0L
         if (deletedAt > 0L && room.lastUpdated != null && lastUpdatedMs <= deletedAt) return@mapNotNull null
-        room to (profilesByUid[peerUid] ?: cachedProfile)
+        room to (mergedProfilesByUid[peerUid] ?: cachedProfile)
     }
 
     LazyColumn(
@@ -211,12 +236,19 @@ fun ChatsScreen(
             }
             items(visibleRooms, key = { it.first.id }) { (room, peerProfile) ->
                 val peerUid = room.participants.first { it != currentUserId }
-                val peerName = peerProfile?.let { "${it.displayName}, ${it.age}" } ?: "QueerUp Member"
+                val peerName = peerProfile?.let {
+                    if (it.displayName.isNotBlank()) "${it.displayName}, ${it.age}" else it.userIdTag.ifBlank { "Member" }
+                } ?: "Member"
                 val distanceText = peerProfile?.let {
                     formatDistance(computeDistanceMeters(myLocation, it.latitude, it.longitude), unitSystem)
                 } ?: "Nearby"
                 val formattedLastMsg = when {
                     room.lastMessage.startsWith("CALL_") -> "📹 Video Call"
+                    room.lastMessage == "🔒 Photo" -> "📷 Photo"
+                    room.lastMessage == "🔒 Location" -> "📍 Location"
+                    room.lastMessage == "🔒 Encrypted message" -> "💬 Message"
+                    room.lastMessage.startsWith("ALBUM_VIEW_REQ|") -> "🔑 Album Request"
+                    room.lastMessage.startsWith("ALBUM_VIEW_ALLOW|") -> "🔓 Album Unlocked"
                     else -> room.lastMessage.ifBlank { "💬 Message" }
                 }
                 val preview = if (room.lastSenderUid == currentUserId) {

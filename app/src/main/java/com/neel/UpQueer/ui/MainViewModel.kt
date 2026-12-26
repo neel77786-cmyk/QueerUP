@@ -376,11 +376,19 @@ class QueerUpViewModel(
                     ?.map { it.toUid }
                     ?.toSet() ?: emptySet()
 
+                val nowMs = System.currentTimeMillis()
+                val twelveHoursMs = 12L * 60L * 60L * 1000L
+
                 val filtered = profilesState.data
-                    .filter {
-                        it.userId != currentUserId &&
-                            it.userId !in hiddenIds &&
-                            it.moderationStatus !in listOf("suspended", "banned")
+                    .filter { p ->
+                        val lastSeenMs = p.updatedAt?.toDate()?.time
+                            ?: p.createdAt?.toDate()?.time
+                            ?: 0L
+                        val isWithin12Hours = p.online || (lastSeenMs > 0L && (nowMs - lastSeenMs) <= twelveHoursMs)
+                        p.userId != currentUserId &&
+                            p.userId !in hiddenIds &&
+                            p.moderationStatus !in listOf("suspended", "banned") &&
+                            isWithin12Hours
                     }
                     .map { profile ->
                         val dist = computeDistanceMeters(loc, profile.latitude, profile.longitude)
@@ -408,7 +416,18 @@ class QueerUpViewModel(
                         val matchesDist = maxM == null || item.distanceMeters <= maxM
                         matchesOnline && matchesQuery && matchesAge && matchesDist
                     }
-                    .sortedBy { it.distanceMeters }
+                    .sortedWith(
+                        compareBy<NearbyItem> { item ->
+                            val p = item.profile
+                            if (loc != null && p.latitude != null && p.longitude != null) {
+                                item.distanceMeters
+                            } else {
+                                Int.MAX_VALUE
+                            }
+                        }
+                            .thenByDescending { it.profile.online }
+                            .thenByDescending { it.profile.updatedAt?.toDate()?.time ?: 0L }
+                    )
 
                 UiState.Success(filtered)
             }

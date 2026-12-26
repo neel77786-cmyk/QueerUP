@@ -846,9 +846,13 @@ class QueerUpRepository(
                     cleanText.startsWith("CALL_ACCEPT|") ||
                     cleanText.startsWith("CALL_REJECT|") ||
                     cleanText.startsWith("CALL_END|") -> cleanText.take(120)
-                msgType == "photo" -> "🔒 Photo"
-                msgType == "location" -> "🔒 Location"
-                else -> "🔒 Encrypted message"
+                cleanText.startsWith("ALBUM_VIEW_REQ|") -> "🔑 Album Request"
+                cleanText.startsWith("ALBUM_VIEW_ALLOW|") -> "🔓 Album Unlocked"
+                msgType == "photo" -> "📷 Photo"
+                msgType == "location" -> "📍 Location"
+                cleanText.startsWith("> ") && cleanText.contains("\n") ->
+                    cleanText.substringAfter("\n").trim().replace("\n", " ").take(120)
+                else -> cleanText.replace("\n", " ").take(120)
             }
 
             val existingCreatedAt = try {
