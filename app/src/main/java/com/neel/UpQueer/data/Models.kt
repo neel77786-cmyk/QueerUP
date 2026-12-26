@@ -143,6 +143,7 @@ data class ChatRoom(
     val participants: List<String> = emptyList(),
     val lastMessage: String = "",
     val lastSenderUid: String = "",
+    val participantNames: Map<String, String> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val lastUpdated: Timestamp? = null
 )

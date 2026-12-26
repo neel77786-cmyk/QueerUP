@@ -855,22 +855,44 @@ class QueerUpRepository(
                 else -> cleanText.replace("\n", " ").take(120)
             }
 
-            val existingCreatedAt = try {
-                val snap = chatRef.get(com.google.firebase.firestore.Source.CACHE).await()
-                if (snap.exists()) snap.getTimestamp("createdAt") else null
+            val existingSnap = try {
+                chatRef.get(com.google.firebase.firestore.Source.CACHE).await()
             } catch (_: Exception) {
                 null
             }
+            val existingCreatedAt = if (existingSnap != null && existingSnap.exists()) {
+                existingSnap.getTimestamp("createdAt")
+            } else null
+
+            val mergedParticipantNames = buildMap<String, String> {
+                val cachedMap = existingSnap?.get("participantNames") as? Map<*, *>
+                cachedMap?.forEach { (k, v) ->
+                    if (k is String && v is String && v.isNotBlank()) put(k, v)
+                }
+                val myCachedName = try {
+                    db.collection("profiles").document(uid).get(com.google.firebase.firestore.Source.CACHE).await()
+                        .getString("displayName")?.takeIf { it.isNotBlank() }
+                } catch (_: Exception) { null } ?: auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
+                if (!myCachedName.isNullOrBlank()) put(uid, myCachedName)
+
+                val peerCachedName = try {
+                    db.collection("profiles").document(recipientUid).get(com.google.firebase.firestore.Source.CACHE).await()
+                        .getString("displayName")?.takeIf { it.isNotBlank() }
+                } catch (_: Exception) { null }
+                if (!peerCachedName.isNullOrBlank()) put(recipientUid, peerCachedName)
+            }
+
             val batch = db.batch()
             batch.set(
                 chatRef,
-                mapOf(
-                    "participants" to participants,
-                    "lastMessage" to previewText,
-                    "lastSenderUid" to uid,
-                    "createdAt" to (existingCreatedAt ?: FieldValue.serverTimestamp()),
-                    "lastUpdated" to FieldValue.serverTimestamp()
-                )
+                buildMap<String, Any> {
+                    put("participants", participants)
+                    put("lastMessage", previewText)
+                    put("lastSenderUid", uid)
+                    if (mergedParticipantNames.isNotEmpty()) put("participantNames", mergedParticipantNames)
+                    put("createdAt", existingCreatedAt ?: FieldValue.serverTimestamp())
+                    put("lastUpdated", FieldValue.serverTimestamp())
+                }
             )
 
             val encryptedText = ChatCrypto.encrypt(chatId, cleanText)

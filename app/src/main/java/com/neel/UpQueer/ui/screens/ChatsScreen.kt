@@ -250,10 +250,11 @@ fun ChatsScreen(
             }
             items(visibleRooms, key = { it.first.id }) { (room, peerProfile) ->
                 val peerUid = room.participants.first { it != currentUserId }
+                val roomSavedName = room.participantNames[peerUid]?.takeIf { it.isNotBlank() }
                 val peerName = peerProfile?.let {
                     if (it.displayName.isNotBlank()) "${it.displayName}, ${it.age}"
-                    else it.userIdTag.ifBlank { com.neel.UpQueer.data.generateUserTag(peerUid) }
-                } ?: com.neel.UpQueer.data.generateUserTag(peerUid)
+                    else roomSavedName ?: it.userIdTag.ifBlank { com.neel.UpQueer.data.generateUserTag(peerUid) }
+                } ?: roomSavedName ?: com.neel.UpQueer.data.generateUserTag(peerUid)
                 val distanceText = peerProfile?.let {
                     formatDistance(computeDistanceMeters(myLocation, it.latitude, it.longitude), unitSystem)
                 } ?: "Nearby"
