@@ -16,7 +16,15 @@ function initFirebaseAdmin() {
     serviceAccount = JSON.parse(Buffer.from(raw, "base64").toString("utf8"));
   }
   if (serviceAccount && typeof serviceAccount.private_key === "string") {
-    serviceAccount.private_key = serviceAccount.private_key.replace(/\\n/g, "\n");
+    let pk = serviceAccount.private_key.replace(/\\n/g, "\n").trim();
+    const match = pk.match(/-----BEGIN ([A-Z ]+)-----([\s\S]+?)-----END \1-----/);
+    if (match) {
+      const label = match[1];
+      const body = match[2].replace(/\s+/g, "");
+      const lines = body.match(/.{1,64}/g) || [];
+      pk = `-----BEGIN ${label}-----\n${lines.join("\n")}\n-----END ${label}-----\n`;
+    }
+    serviceAccount.private_key = pk;
   }
   return admin.initializeApp({
     credential: admin.credential.cert(serviceAccount)
