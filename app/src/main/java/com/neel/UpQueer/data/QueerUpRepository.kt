@@ -831,6 +831,27 @@ class QueerUpRepository(
         }
     }
 
+    suspend fun setDiscoverable(discoverable: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val docPath = "profiles/$uid"
+        return try {
+            db.collection("profiles").document(uid)
+                .update(
+                    mapOf(
+                        "discoverable" to discoverable,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     // --- User Settings, PIN & Hidden Users ---
 
     private suspend fun ensureUserSettingsInitialized(uid: String) {

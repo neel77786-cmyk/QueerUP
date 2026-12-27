@@ -67,6 +67,9 @@ object NotificationHelper {
     @Volatile
     var isAppInForeground: Boolean = false
 
+    @Volatile
+    var activeChatPeerUid: String? = null
+
     private val _prefsFlow = MutableStateFlow(NotificationPreferences())
     val prefsFlow: StateFlow<NotificationPreferences> = _prefsFlow.asStateFlow()
 

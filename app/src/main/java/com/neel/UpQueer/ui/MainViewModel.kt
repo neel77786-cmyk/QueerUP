@@ -435,6 +435,17 @@ class QueerUpViewModel(
             repository.recordSecurityAuditLog()
         }
 
+        // Automatically hide Admin profile from Nearby discovery for all users
+        viewModelScope.launch {
+            combine(isAdmin, myProfileState) { admin, profState ->
+                admin to (profState as? UiState.Success)?.data
+            }.collect { (admin, profile) ->
+                if (admin && profile != null && profile.discoverable) {
+                    repository.setDiscoverable(false)
+                }
+            }
+        }
+
         // Cache-first startup: display last known Nearby profiles immediately, then silently refresh from server
         viewModelScope.launch {
             repository.fetchDiscoverableProfileStubs(source = com.google.firebase.firestore.Source.CACHE)
@@ -673,9 +684,7 @@ class QueerUpViewModel(
         if (prefs.popupEnabled) {
             showNotification(title, displayBody)
         }
-        if (!com.neel.UpQueer.notifications.NotificationHelper.isAppInForeground ||
-            category == com.neel.UpQueer.notifications.NotificationCategory.CALL
-        ) {
+        if (!com.neel.UpQueer.notifications.NotificationHelper.isAppInForeground) {
             repository.emitSystemNotification(
                 uid = currentUserId,
                 title = title,
@@ -811,6 +820,7 @@ class QueerUpViewModel(
 
     fun openChatWith(peerUid: String?) {
         _activeChatPeerId.value = peerUid
+        com.neel.UpQueer.notifications.NotificationHelper.activeChatPeerUid = peerUid
     }
 
     fun dismissNotification() {
@@ -906,7 +916,7 @@ class QueerUpViewModel(
                 lookingFor = lookingFor,
                 playRole = playRole,
                 online = online,
-                discoverable = discoverable,
+                discoverable = if (isAdmin.value) false else discoverable,
                 avatarBase64 = avatarBase64,
                 location = _myLocation.value,
                 userIdTag = userIdTag,

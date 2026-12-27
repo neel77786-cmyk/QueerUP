@@ -22,8 +22,14 @@ class QueerUpMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        val uid = Firebase.auth.currentUser?.uid.orEmpty()
         val data = message.data
+        val peerUid = data["peerUid"] ?: data["senderUid"]
+
+        // Do not show external system notification when the app or this chat is currently open
+        if (NotificationHelper.isAppInForeground) return
+        if (!peerUid.isNullOrBlank() && NotificationHelper.activeChatPeerUid == peerUid) return
+
+        val uid = Firebase.auth.currentUser?.uid.orEmpty()
 
         val type = data["type"]?.lowercase().orEmpty()
         val category = when (type) {
@@ -47,7 +53,6 @@ class QueerUpMessagingService : FirebaseMessagingService() {
             ?: data["body"]
             ?: "You have a new update."
 
-        val peerUid = data["peerUid"] ?: data["senderUid"]
         val openRoute = data["route"] ?: when {
             !peerUid.isNullOrBlank() && category == NotificationCategory.MESSAGE -> "chat/$peerUid"
             category == NotificationCategory.TAP || category == NotificationCategory.PROFILE_VIEW -> "taps"
