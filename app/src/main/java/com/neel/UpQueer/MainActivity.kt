@@ -38,9 +38,11 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,6 +88,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -102,6 +105,8 @@ import com.neel.UpQueer.auth.signOut
 import com.neel.UpQueer.data.DiscoveryProfile
 import com.neel.UpQueer.data.LocationCoords
 import com.neel.UpQueer.data.QueerUpRepository
+import com.neel.UpQueer.data.observeBwUnlockedUntilMsFromPrefs
+import com.neel.UpQueer.data.observeCachedThemeModeFromPrefs
 import com.neel.UpQueer.data.ThemeMode
 import com.neel.UpQueer.data.UiState
 import com.neel.UpQueer.data.UnitSystem
@@ -127,6 +132,8 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 const val ROUTE_NEARBY = "nearby"
 const val ROUTE_TAPS = "taps"
@@ -146,14 +153,17 @@ const val ROUTE_CHAT = "$ROUTE_CHAT_PREFIX/{peerUid}"
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        com.google.android.gms.ads.MobileAds.initialize(this) {}
+        com.neel.UpQueer.notifications.NotificationHelper.createChannels(this)
+        // Initialize MobileAds off the main thread so cold startup / first frame is not delayed
+        lifecycleScope.launch(Dispatchers.IO) {
+            com.google.android.gms.ads.MobileAds.initialize(this@MainActivity) {}
+        }
         enableEdgeToEdge()
         setContent {
             val context = LocalContext.current
-            val appRepo = remember(context) { QueerUpRepository(context.applicationContext) }
-            val cachedTheme by appRepo.observeCachedThemeMode()
+            val cachedTheme by remember(context) { observeCachedThemeModeFromPrefs(context) }
                 .collectAsStateWithLifecycle(initialValue = ThemeMode.DARK)
-            val cachedBwUnlockedUntil by appRepo.observeBwUnlockedUntilMs()
+            val cachedBwUnlockedUntil by remember(context) { observeBwUnlockedUntilMsFromPrefs(context) }
                 .collectAsStateWithLifecycle(initialValue = -1L)
 
             var activeTheme by remember { mutableStateOf<ThemeMode?>(null) }
@@ -197,7 +207,9 @@ fun AppContent(
     Box(modifier = Modifier.fillMaxSize()) {
         val user = currentUser
         if (user == null) {
-            onThemeResolved(ThemeMode.DARK)
+            androidx.compose.runtime.SideEffect {
+                onThemeResolved(ThemeMode.DARK)
+            }
             AuthScreen(onAuthSuccess = {})
         } else {
             val uid = user.uid
@@ -313,6 +325,11 @@ private fun AuthenticatedQueerUpApp(
     val isSecretUnlocked by viewModel.isSecretUnlocked.collectAsStateWithLifecycle()
     val secretSecondsLeft by viewModel.secretSecondsLeft.collectAsStateWithLifecycle()
     val isRefreshingNearby by viewModel.isRefreshingNearby.collectAsStateWithLifecycle()
+    val isLoadingMoreNearby by viewModel.isLoadingMoreNearby.collectAsStateWithLifecycle()
+    val hasMoreNearbyProfiles by viewModel.hasMoreNearbyProfiles.collectAsStateWithLifecycle()
+    val nearbyLoadMoreError by viewModel.nearbyLoadMoreError.collectAsStateWithLifecycle()
+    val selectedRoleFilter by viewModel.roleFilter.collectAsStateWithLifecycle()
+    val selectedStatusFilter by viewModel.statusFilter.collectAsStateWithLifecycle()
     val emailVerificationState by viewModel.emailVerificationState.collectAsStateWithLifecycle()
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
     val adminReportsState by viewModel.adminReportsState.collectAsStateWithLifecycle()
@@ -327,7 +344,7 @@ private fun AuthenticatedQueerUpApp(
     val unitSystem = UnitSystem.fromWire(settings?.unitSystem)
     val themeMode = ThemeMode.fromWire(settings?.themeMode)
     val bwUnlockedUntilMs by viewModel.bwUnlockedUntilMs.collectAsStateWithLifecycle()
-    val hiddenIds = remember(settings?.hiddenUserIds) { settings?.hiddenUserIds?.toSet() ?: emptySet() }
+    val hiddenIds by viewModel.allBlockedByMeIds.collectAsStateWithLifecycle()
 
     LaunchedEffect(themeMode, bwUnlockedUntilMs) {
         if (themeMode == ThemeMode.BW && bwUnlockedUntilMs >= 0L && System.currentTimeMillis() > bwUnlockedUntilMs) {
@@ -386,6 +403,7 @@ private fun AuthenticatedQueerUpApp(
     }
 
     LaunchedEffect(Unit) {
+        com.neel.UpQueer.notifications.NotificationHelper.createChannels(context)
         val perms = buildList {
             add(Manifest.permission.ACCESS_FINE_LOCATION)
             add(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -416,18 +434,36 @@ private fun AuthenticatedQueerUpApp(
 
     // Online presence lifecycle sync + lock secret vault on background
     DisposableEffect(lifecycleOwner) {
+        // Sync FCM token silently so closed-app push notifications can reach this device
+        try {
+            com.google.firebase.messaging.FirebaseMessaging.getInstance().token
+                .addOnSuccessListener { token ->
+                    if (!token.isNullOrBlank()) {
+                        viewModel.syncFcmToken(token)
+                    }
+                }
+        } catch (_: Exception) {}
+
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> viewModel.setOnlinePresence(true)
+                Lifecycle.Event.ON_RESUME -> {
+                    com.neel.UpQueer.notifications.NotificationHelper.isAppInForeground = true
+                    viewModel.setOnlinePresence(true)
+                }
                 Lifecycle.Event.ON_PAUSE -> {
+                    com.neel.UpQueer.notifications.NotificationHelper.isAppInForeground = false
                     viewModel.setOnlinePresence(false)
                     viewModel.lockSecretSpace()
                 }
                 else -> {}
             }
         }
+        com.neel.UpQueer.notifications.NotificationHelper.isAppInForeground = true
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            com.neel.UpQueer.notifications.NotificationHelper.isAppInForeground = false
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -582,8 +618,16 @@ private fun AuthenticatedQueerUpApp(
             var postBlockPromptProfile by remember { mutableStateOf<DiscoveryProfile?>(null) }
             var reportTargetProfile by remember { mutableStateOf<DiscoveryProfile?>(null) }
             var reportErrorMsg by remember { mutableStateOf<String?>(null) }
-            var selectedRoleFilter by remember { mutableStateOf("All") }
-            var selectedStatusFilter by remember { mutableStateOf("All") }
+
+            // Reasonable automatic refresh interval (every 2 minutes while viewing Nearby)
+            LaunchedEffect(currentRoute) {
+                if (currentRoute == ROUTE_NEARBY) {
+                    while (true) {
+                        kotlinx.coroutines.delay(120_000L)
+                        viewModel.refreshNearby(isAutoRefresh = true)
+                    }
+                }
+            }
 
             val allProfilesList = (allProfilesState as? UiState.Success)?.data ?: emptyList()
             val profilesByUid = remember(allProfilesList) {
@@ -598,44 +642,178 @@ private fun AuthenticatedQueerUpApp(
             val readChatsPrefs = remember(viewModel.currentUserId) {
                 context.getSharedPreferences("queerup_read_chats_${viewModel.currentUserId}", android.content.Context.MODE_PRIVATE)
             }
+            val deletedChatsPrefs = remember(viewModel.currentUserId) {
+                context.getSharedPreferences("queerup_deleted_chats_${viewModel.currentUserId}", android.content.Context.MODE_PRIVATE)
+            }
+            val deletedChatTimestamps = remember(viewModel.currentUserId) {
+                androidx.compose.runtime.mutableStateMapOf<String, Long>().apply {
+                    deletedChatsPrefs.all.forEach { (k, v) -> if (v is Long) put(k, v) }
+                }
+            }
             var lastTapsSeenAt by remember(viewModel.currentUserId) {
                 androidx.compose.runtime.mutableLongStateOf(readChatsPrefs.getLong("__taps_last_seen__", 0L))
             }
+            var seenTapIds by remember(viewModel.currentUserId) {
+                mutableStateOf(
+                    readChatsPrefs.getStringSet("__seen_tap_ids__", emptySet())?.toSet() ?: emptySet()
+                )
+            }
             LaunchedEffect(currentRoute, incomingTapsState) {
                 if (currentRoute == ROUTE_TAPS) {
-                    val now = System.currentTimeMillis()
-                    lastTapsSeenAt = now
-                    readChatsPrefs.edit().putLong("__taps_last_seen__", now).apply()
+                    val taps = (incomingTapsState as? UiState.Success)?.data.orEmpty()
+                    val maxTapTs = taps.maxOfOrNull { it.createdAt?.toDate()?.time ?: 0L } ?: 0L
+                    val markTs = maxOf(System.currentTimeMillis(), maxTapTs)
+                    lastTapsSeenAt = markTs
+                    val newIds = taps.map { it.id }.filter { it.isNotBlank() }
+                    val updatedSeen = if (newIds.isNotEmpty()) seenTapIds + newIds else seenTapIds
+                    seenTapIds = updatedSeen
+                    readChatsPrefs.edit()
+                        .putLong("__taps_last_seen__", markTs)
+                        .putStringSet("__seen_tap_ids__", updatedSeen)
+                        .apply()
+                    viewModel.syncTapsSeenState(updatedSeen, markTs)
                 }
             }
-            val incomingTapCount = remember(incomingTapsState, hiddenIds, lastTapsSeenAt) {
+            val incomingTapCount = remember(incomingTapsState, hiddenIds, lastTapsSeenAt, seenTapIds) {
                 (incomingTapsState as? UiState.Success)?.data
                     ?.count { tap ->
+                        val tapTs = tap.createdAt?.toDate()?.time ?: 0L
                         tap.fromUid !in hiddenIds &&
-                            (tap.createdAt?.toDate()?.time ?: 0L) > lastTapsSeenAt
+                            tap.id !in seenTapIds &&
+                            tapTs > lastTapsSeenAt
                     } ?: 0
             }
             val readChatTimestamps = remember(viewModel.currentUserId) {
                 androidx.compose.runtime.mutableStateMapOf<String, Long>().apply {
                     readChatsPrefs.all.forEach { (k, v) ->
-                        if (v is Long) put(k, v)
+                        if (v is Long && !k.startsWith("__")) put(k, v)
                     }
                 }
             }
-            val unreadChatPeerUids = remember(chatRoomsState, hiddenIds, readChatTimestamps.toMap()) {
+            val readRoomSignatures = remember(viewModel.currentUserId) {
+                androidx.compose.runtime.mutableStateMapOf<String, String>().apply {
+                    readChatsPrefs.all.forEach { (k, v) ->
+                        if (v is String && k.startsWith("__room_sig__")) {
+                            put(k.removePrefix("__room_sig__"), v)
+                        }
+                    }
+                }
+            }
+
+            // Hydrate local read/deleted/taps state from Firestore so uninstall+reinstall preserves state
+            LaunchedEffect(settings) {
+                val s = settings ?: return@LaunchedEffect
+                val editor = readChatsPrefs.edit()
+                var changed = false
+
+                // 45-day soft-delete recovery / expiry check
+                val scheduledMs = s.deletionScheduledFor?.toDate()?.time
+                if (scheduledMs != null) {
+                    if (System.currentTimeMillis() < scheduledMs) {
+                        viewModel.reactivateAccount()
+                    } else {
+                        viewModel.deleteMyAccount { onSignOut() }
+                        return@LaunchedEffect
+                    }
+                }
+
+                if (s.tapsLastSeenAt > lastTapsSeenAt) {
+                    lastTapsSeenAt = s.tapsLastSeenAt
+                    editor.putLong("__taps_last_seen__", s.tapsLastSeenAt)
+                    changed = true
+                }
+                if (s.seenTapIds.isNotEmpty()) {
+                    val mergedSeen = seenTapIds + s.seenTapIds
+                    if (mergedSeen.size != seenTapIds.size) {
+                        seenTapIds = mergedSeen
+                        editor.putStringSet("__seen_tap_ids__", mergedSeen)
+                        changed = true
+                    }
+                }
+                s.readChats.forEach { (peer, ts) ->
+                    val current = readChatTimestamps[peer] ?: 0L
+                    if (ts > current) {
+                        readChatTimestamps[peer] = ts
+                        editor.putLong(peer, ts)
+                        changed = true
+                    }
+                }
+                s.readRoomSigs.forEach { (roomId, sig) ->
+                    if (sig.isNotBlank() && readRoomSignatures[roomId] != sig) {
+                        readRoomSignatures[roomId] = sig
+                        editor.putString("__room_sig__$roomId", sig)
+                        changed = true
+                    }
+                }
+                if (changed) editor.apply()
+
+                if (s.deletedChats.isNotEmpty()) {
+                    val delEditor = deletedChatsPrefs.edit()
+                    var delChanged = false
+                    s.deletedChats.forEach { (roomId, ts) ->
+                        val current = deletedChatTimestamps[roomId] ?: 0L
+                        if (ts > current) {
+                            deletedChatTimestamps[roomId] = ts
+                            delEditor.putLong(roomId, ts)
+                            delChanged = true
+                        }
+                    }
+                    if (delChanged) delEditor.apply()
+                }
+            }
+            val unreadChatPeerUids = remember(
+                chatRoomsState,
+                hiddenIds,
+                readChatTimestamps.toMap(),
+                readRoomSignatures.toMap(),
+                deletedChatTimestamps.toMap()
+            ) {
                 (chatRoomsState as? UiState.Success)?.data?.mapNotNull { room ->
                     val peer = room.participants.firstOrNull { it != viewModel.currentUserId }
+                        ?: return@mapNotNull null
+                    if (peer in hiddenIds) return@mapNotNull null
                     val lastTs = room.lastUpdated?.toDate()?.time ?: 0L
-                    val lastRead = peer?.let { readChatTimestamps[it] } ?: 0L
-                    if (
-                        peer != null &&
-                        peer !in hiddenIds &&
-                        room.lastSenderUid != viewModel.currentUserId &&
-                        lastTs > lastRead
-                    ) peer else null
+                    val deletedAt = deletedChatTimestamps[room.id] ?: 0L
+                    if (deletedAt > 0L && lastTs <= deletedAt) return@mapNotNull null
+                    if (room.lastSenderUid.isBlank() || room.lastSenderUid == viewModel.currentUserId) {
+                        return@mapNotNull null
+                    }
+                    if (room.lastMessage.startsWith("CALL_END|") || room.lastMessage.startsWith("CALL_REJECT|")) {
+                        return@mapNotNull null
+                    }
+                    val roomSig = "$lastTs|${room.lastMessage}|${room.lastSenderUid}"
+                    if (readRoomSignatures[room.id] == roomSig) return@mapNotNull null
+                    val lastRead = readChatTimestamps[peer] ?: 0L
+                    if (lastTs > 0L && lastTs <= lastRead) return@mapNotNull null
+                    peer
                 }?.toSet() ?: emptySet()
             }
             val chatsCount = unreadChatPeerUids.size
+
+            // Deep-link navigation when user taps a system notification
+            LaunchedEffect(Unit) {
+                val activity = context as? MainActivity
+                val routeExtra = activity?.intent?.getStringExtra(
+                    com.neel.UpQueer.notifications.NotificationHelper.EXTRA_OPEN_ROUTE
+                )
+                if (!routeExtra.isNullOrBlank()) {
+                    activity.intent.removeExtra(
+                        com.neel.UpQueer.notifications.NotificationHelper.EXTRA_OPEN_ROUTE
+                    )
+                    activity.intent.removeExtra(
+                        com.neel.UpQueer.notifications.NotificationHelper.EXTRA_PEER_UID
+                    )
+                    if (routeExtra.startsWith("$ROUTE_CHAT_PREFIX/")) {
+                        val targetPeer = routeExtra.removePrefix("$ROUTE_CHAT_PREFIX/")
+                        if (targetPeer.isNotBlank()) {
+                            viewModel.openChatWith(targetPeer)
+                            navController.navigate(routeExtra)
+                        }
+                    } else {
+                        navController.navigate(routeExtra) { launchSingleTop = true }
+                    }
+                }
+            }
             val messageCountsByPeer = remember(chatRoomsState) {
                 (chatRoomsState as? UiState.Success)?.data?.mapNotNull { room ->
                     val peer = room.participants.firstOrNull { it != viewModel.currentUserId }
@@ -680,11 +858,17 @@ private fun AuthenticatedQueerUpApp(
                                 myAvatarBase64 = myProfile.avatarBase64,
                                 myInitials = myProfile.initials,
                                 myGradientIndex = myProfile.gradientIndex.toInt(),
+                                showFilter = currentRoute == ROUTE_NEARBY,
                                 selectedRoleFilter = selectedRoleFilter,
-                                onRoleFilterChange = { selectedRoleFilter = it },
+                                onRoleFilterChange = viewModel::setRoleFilter,
                                 selectedStatusFilter = selectedStatusFilter,
-                                onStatusFilterChange = { selectedStatusFilter = it },
-                                onOpenMyProfile = { viewModel.selectProfile(myProfile.userId) },
+                                onStatusFilterChange = viewModel::setStatusFilter,
+                                ageFilter = ageFilter,
+                                onAgeFilterChange = viewModel::setAgeFilter,
+                                distanceFilter = distanceFilter,
+                                onDistanceFilterChange = viewModel::setDistanceFilter,
+                                onResetFilters = viewModel::resetFilters,
+                                onOpenMyProfile = { navigateToTab(ROUTE_SECRET) },
                                 pendingReportCount = pendingReportCount,
                                 onOpenSettings = { navController.navigate(ROUTE_SETTINGS) }
                             )
@@ -727,8 +911,8 @@ private fun AuthenticatedQueerUpApp(
                                                 badge = {
                                                     if (incomingTapCount > 0) {
                                                         Badge(
-                                                            containerColor = if (isBwNav) Color.White else MaterialTheme.colorScheme.error,
-                                                            contentColor = if (isBwNav) Color.Black else MaterialTheme.colorScheme.onError
+                                                            containerColor = com.neel.UpQueer.ui.theme.UnreadBadgeBrightRed,
+                                                            contentColor = Color.White
                                                         ) { Text(incomingTapCount.toString()) }
                                                     }
                                                 }
@@ -748,8 +932,8 @@ private fun AuthenticatedQueerUpApp(
                                                 badge = {
                                                     if (chatsCount > 0) {
                                                         Badge(
-                                                            containerColor = if (isBwNav) Color.White else MaterialTheme.colorScheme.error,
-                                                            contentColor = if (isBwNav) Color.Black else MaterialTheme.colorScheme.onError
+                                                            containerColor = com.neel.UpQueer.ui.theme.UnreadBadgeBrightRed,
+                                                            contentColor = Color.White
                                                         ) { Text(chatsCount.toString()) }
                                                     }
                                                 }
@@ -792,13 +976,39 @@ private fun AuthenticatedQueerUpApp(
                                 NavigationRailItem(
                                     selected = currentRoute == ROUTE_TAPS,
                                     onClick = { navigateToTab(ROUTE_TAPS) },
-                                    icon = { Icon(Icons.Default.Favorite, contentDescription = null) },
+                                    icon = {
+                                        BadgedBox(
+                                            badge = {
+                                                if (incomingTapCount > 0) {
+                                                    Badge(
+                                                        containerColor = com.neel.UpQueer.ui.theme.UnreadBadgeBrightRed,
+                                                        contentColor = Color.White
+                                                    ) { Text(incomingTapCount.toString()) }
+                                                }
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.Favorite, contentDescription = null)
+                                        }
+                                    },
                                     label = { Text(stringResource(R.string.nav_taps)) }
                                 )
                                 NavigationRailItem(
                                     selected = currentRoute == ROUTE_CHATS,
                                     onClick = { navigateToTab(ROUTE_CHATS) },
-                                    icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null) },
+                                    icon = {
+                                        BadgedBox(
+                                            badge = {
+                                                if (chatsCount > 0) {
+                                                    Badge(
+                                                        containerColor = com.neel.UpQueer.ui.theme.UnreadBadgeBrightRed,
+                                                        contentColor = Color.White
+                                                    ) { Text(chatsCount.toString()) }
+                                                }
+                                            }
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null)
+                                        }
+                                    },
                                     label = { Text(stringResource(R.string.nav_chats)) }
                                 )
                                 NavigationRailItem(
@@ -836,8 +1046,6 @@ private fun AuthenticatedQueerUpApp(
                                         onAgeFilterChange = viewModel::setAgeFilter,
                                         onDistanceFilterChange = viewModel::setDistanceFilter,
                                         onResetFilters = {
-                                            selectedRoleFilter = "All"
-                                            selectedStatusFilter = "All"
                                             viewModel.resetFilters()
                                         },
                                         onRequestLocation = {
@@ -867,7 +1075,11 @@ private fun AuthenticatedQueerUpApp(
                                                     }
                                                 } catch (_: SecurityException) {}
                                             }
-                                        }
+                                        },
+                                        isLoadingMore = isLoadingMoreNearby,
+                                        hasMoreProfiles = hasMoreNearbyProfiles,
+                                        loadMoreError = nearbyLoadMoreError,
+                                        onLoadMore = viewModel::loadNextNearbyPage
                                     )
                                 }
 
@@ -897,6 +1109,13 @@ private fun AuthenticatedQueerUpApp(
                                         myLocation = myLocation,
                                         unitSystem = unitSystem,
                                         unreadPeerUids = unreadChatPeerUids,
+                                        deletedChatsFromServer = settings?.deletedChats ?: emptyMap(),
+                                        onChatDeleted = { roomId, peerUid, deletedTs ->
+                                            deletedChatTimestamps[roomId] = deletedTs
+                                            readChatTimestamps[peerUid] = maxOf(readChatTimestamps[peerUid] ?: 0L, deletedTs)
+                                            readChatsPrefs.edit().putLong(peerUid, deletedTs).apply()
+                                            viewModel.deleteChatPermanently(roomId, peerUid, deletedTs)
+                                        },
                                         onOpenChat = { peerUid ->
                                             viewModel.openChatWith(peerUid)
                                             navController.navigate("$ROUTE_CHAT_PREFIX/$peerUid")
@@ -988,6 +1207,7 @@ private fun AuthenticatedQueerUpApp(
                                         onUnblockUser = viewModel::unblockProfile,
                                         isAdmin = isAdmin,
                                         pendingReportCount = pendingReportCount,
+                                        currentUserId = viewModel.currentUserId,
                                         onOpenAdminModeration = {
                                             if (isAdmin) {
                                                 viewModel.refreshAdminReports()
@@ -1003,9 +1223,16 @@ private fun AuthenticatedQueerUpApp(
                                 composable(ROUTE_ABOUT_LEGAL) {
                                     com.neel.UpQueer.ui.screens.AboutLegalScreen(
                                         onBack = { navController.popBackStack() },
+                                        userAge = myProfile.age.toInt(),
+                                        storedBirthYear = settings?.birthYear?.toInt() ?: 0,
                                         isDeletingAccount = isDeletingAccount,
                                         onDeleteAccount = {
-                                            viewModel.deleteMyAccount {
+                                            viewModel.scheduleAccountDeletion { scheduledDate ->
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "Account scheduled for deletion on $scheduledDate. Log back in within 45 days to reactivate.",
+                                                    android.widget.Toast.LENGTH_LONG
+                                                ).show()
                                                 onSignOut()
                                             }
                                         }
@@ -1043,14 +1270,30 @@ private fun AuthenticatedQueerUpApp(
                                     arguments = listOf(navArgument("peerUid") { type = NavType.StringType })
                                 ) { backStackEntry ->
                                     val peerUid = backStackEntry.arguments?.getString("peerUid") ?: ""
-                                    LaunchedEffect(peerUid, activeChatMessages, chatRoomsState) {
-                                        viewModel.openChatWith(peerUid)
-                                        val roomLastTs = (chatRoomsState as? UiState.Success)?.data
+                                    val markCurrentRoomRead: () -> Unit = {
+                                        val room = (chatRoomsState as? UiState.Success)?.data
                                             ?.firstOrNull { peerUid in it.participants }
-                                            ?.lastUpdated?.toDate()?.time ?: 0L
+                                        val roomLastTs = room?.lastUpdated?.toDate()?.time ?: 0L
                                         val markReadTs = maxOf(System.currentTimeMillis(), roomLastTs)
                                         readChatTimestamps[peerUid] = markReadTs
-                                        readChatsPrefs.edit().putLong(peerUid, markReadTs).apply()
+                                        val editor = readChatsPrefs.edit().putLong(peerUid, markReadTs)
+                                        var sig: String? = null
+                                        if (room != null) {
+                                            sig = "$roomLastTs|${room.lastMessage}|${room.lastSenderUid}"
+                                            readRoomSignatures[room.id] = sig
+                                            editor.putString("__room_sig__${room.id}", sig)
+                                            viewModel.syncReadChatState(room.id, peerUid, markReadTs, sig)
+                                        }
+                                        editor.apply()
+                                    }
+                                    LaunchedEffect(peerUid, activeChatMessages, chatRoomsState) {
+                                        viewModel.openChatWith(peerUid)
+                                        markCurrentRoomRead()
+                                    }
+                                    DisposableEffect(peerUid) {
+                                        onDispose {
+                                            markCurrentRoomRead()
+                                        }
                                     }
                                     val peerProfile = profilesByUid[peerUid]
                                     ChatScreen(
@@ -1065,9 +1308,7 @@ private fun AuthenticatedQueerUpApp(
                                             navController.popBackStack()
                                         },
                                         onViewProfile = {
-                                            if (peerProfile != null) {
-                                                viewModel.selectProfile(peerProfile.userId)
-                                            }
+                                            viewModel.selectProfile(peerUid)
                                         },
                                         onSendText = { text ->
                                             val roomId = com.neel.UpQueer.data.getChatRoomId(viewModel.currentUserId, peerUid)
@@ -1413,6 +1654,7 @@ private fun AuthenticatedQueerUpApp(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun QueerUpTopBar(
     nearbyCount: Int,
@@ -1421,15 +1663,132 @@ private fun QueerUpTopBar(
     myAvatarBase64: String? = null,
     myInitials: String = "QU",
     myGradientIndex: Int = 0,
+    showFilter: Boolean = false,
     selectedRoleFilter: String = "All",
     onRoleFilterChange: (String) -> Unit = {},
     selectedStatusFilter: String = "All",
     onStatusFilterChange: (String) -> Unit = {},
+    ageFilter: com.neel.UpQueer.data.AgeFilter = com.neel.UpQueer.data.AgeFilter.ALL,
+    onAgeFilterChange: (com.neel.UpQueer.data.AgeFilter) -> Unit = {},
+    distanceFilter: com.neel.UpQueer.data.DistanceFilter = com.neel.UpQueer.data.DistanceFilter.ALL,
+    onDistanceFilterChange: (com.neel.UpQueer.data.DistanceFilter) -> Unit = {},
+    onResetFilters: () -> Unit = {},
     onOpenMyProfile: () -> Unit,
     pendingReportCount: Int = 0,
     onOpenSettings: () -> Unit
 ) {
     val isBwTop = com.neel.UpQueer.ui.theme.LocalIsMonochromeTheme.current
+    var showFilterDialog by remember { mutableStateOf(false) }
+
+    val activeFilterCount = listOf(
+        selectedRoleFilter != "All",
+        selectedStatusFilter != "All",
+        ageFilter != com.neel.UpQueer.data.AgeFilter.ALL
+    ).count { it }
+
+    val filterChipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = MaterialTheme.colorScheme.primary,
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+    )
+
+    if (showFilter && showFilterDialog) {
+        AlertDialog(
+            onDismissRequest = { showFilterDialog = false },
+            title = {
+                Text(
+                    text = "Filter Nearby",
+                    style = MaterialTheme.typography.titleLarge
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Status",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            listOf("All", "Online", "Offline").forEach { option ->
+                                FilterChip(
+                                    selected = selectedStatusFilter == option,
+                                    onClick = { onStatusFilterChange(option) },
+                                    label = { Text(option, maxLines = 1) },
+                                    colors = filterChipColors
+                                )
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Role",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            listOf("All", "Top", "Bottom", "Vers").forEach { option ->
+                                FilterChip(
+                                    selected = selectedRoleFilter == option,
+                                    onClick = { onRoleFilterChange(option) },
+                                    label = { Text(option, maxLines = 1) },
+                                    colors = filterChipColors
+                                )
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Age",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            com.neel.UpQueer.data.AgeFilter.entries.forEach { option ->
+                                FilterChip(
+                                    selected = ageFilter == option,
+                                    onClick = { onAgeFilterChange(option) },
+                                    label = { Text(option.label, maxLines = 1) },
+                                    colors = filterChipColors
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { onResetFilters() }
+                ) {
+                    Text("Reset")
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = { showFilterDialog = false }
+                ) {
+                    Text("Done")
+                }
+            }
+        )
+    }
+
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = if (isBwTop) 0.dp else 4.dp,
@@ -1480,70 +1839,26 @@ private fun QueerUpTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                var showRoleMenu by remember { mutableStateOf(false) }
-                var showStatusMenu by remember { mutableStateOf(false) }
-
-                Box {
+                if (showFilter) {
                     FilterChip(
-                        selected = selectedRoleFilter != "All",
-                        onClick = { showRoleMenu = true },
+                        selected = activeFilterCount > 0,
+                        onClick = { showFilterDialog = true },
                         label = {
                             Text(
-                                text = if (selectedRoleFilter == "All") "Role" else selectedRoleFilter,
+                                text = if (activeFilterCount > 0) "Filter ($activeFilterCount)" else "Filter",
                                 maxLines = 1
                             )
                         },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = Color.White
-                        )
-                    )
-                    androidx.compose.material3.DropdownMenu(
-                        expanded = showRoleMenu,
-                        onDismissRequest = { showRoleMenu = false }
-                    ) {
-                        listOf("All", "Top", "Bottom", "Vers").forEach { option ->
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(option) },
-                                onClick = {
-                                    onRoleFilterChange(option)
-                                    showRoleMenu = false
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Box {
-                    FilterChip(
-                        selected = selectedStatusFilter != "All",
-                        onClick = { showStatusMenu = true },
-                        label = {
-                            Text(
-                                text = selectedStatusFilter,
-                                maxLines = 1
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.FilterList,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
                             )
                         },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = Color.White
-                        ),
-                        modifier = Modifier.testTag("online_only_chip")
+                        colors = filterChipColors,
+                        modifier = Modifier.testTag("nearby_filter_button")
                     )
-                    androidx.compose.material3.DropdownMenu(
-                        expanded = showStatusMenu,
-                        onDismissRequest = { showStatusMenu = false }
-                    ) {
-                        listOf("All", "Online", "Offline").forEach { option ->
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(option) },
-                                onClick = {
-                                    onStatusFilterChange(option)
-                                    showStatusMenu = false
-                                }
-                            )
-                        }
-                    }
                 }
 
                 IconButton(
@@ -1555,7 +1870,10 @@ private fun QueerUpTopBar(
                     BadgedBox(
                         badge = {
                             if (pendingReportCount > 0) {
-                                Badge { Text(pendingReportCount.toString()) }
+                                Badge(
+                                    containerColor = com.neel.UpQueer.ui.theme.UnreadBadgeBrightRed,
+                                    contentColor = Color.White
+                                ) { Text(pendingReportCount.toString()) }
                             }
                         }
                     ) {

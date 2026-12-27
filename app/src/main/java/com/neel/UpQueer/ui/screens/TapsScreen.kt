@@ -217,6 +217,7 @@ fun TapsScreen(
         }
 
         if (selectedTab == 1) {
+            val isBw = LocalIsMonochromeTheme.current
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
@@ -245,12 +246,14 @@ fun TapsScreen(
                         val restRows = activeReceived.drop(3)
                         itemsIndexed(
                             items = firstRow,
-                            key = { _, (_, profile) -> "in_view_${profile.userId}" }
+                            key = { _, (_, profile) -> "in_view_${profile.userId}" },
+                            contentType = { _, _ -> "viewed_card" }
                         ) { index, (_, profile) ->
                             // First (newest) viewer is clear; all subsequent viewers are blurred
                             val isBlurred = index > 0
                             ViewedGridCard(
                                 profile = profile,
+                                isBw = isBw,
                                 isBlurred = isBlurred,
                                 myLocation = myLocation,
                                 unitSystem = unitSystem,
@@ -272,10 +275,12 @@ fun TapsScreen(
                         if (restRows.isNotEmpty()) {
                             itemsIndexed(
                                 items = restRows,
-                                key = { _, (_, profile) -> "in_view_rest_${profile.userId}" }
+                                key = { _, (_, profile) -> "in_view_rest_${profile.userId}" },
+                                contentType = { _, _ -> "viewed_card" }
                             ) { idx, (_, profile) ->
                                 ViewedGridCard(
                                     profile = profile,
+                                    isBw = isBw,
                                     isBlurred = true,
                                     myLocation = myLocation,
                                     unitSystem = unitSystem,
@@ -299,11 +304,13 @@ fun TapsScreen(
                             val sentRestRows = activeSent.drop(3)
                             itemsIndexed(
                                 items = sentFirstRow,
-                                key = { _, (_, profile) -> "out_view_${profile.userId}" }
+                                key = { _, (_, profile) -> "out_view_${profile.userId}" },
+                                contentType = { _, _ -> "viewed_card" }
                             ) { index, (_, profile) ->
                                 val isBlurred = index > 0
                                 ViewedGridCard(
                                     profile = profile,
+                                    isBw = isBw,
                                     isBlurred = isBlurred,
                                     myLocation = myLocation,
                                     unitSystem = unitSystem,
@@ -317,17 +324,20 @@ fun TapsScreen(
                             tapsNativeAd?.let { ad ->
                                 item(
                                     key = "viewed_native_ad_sent",
-                                    span = { GridItemSpan(maxLineSpan) }
+                                    span = { GridItemSpan(maxLineSpan) },
+                                    contentType = "native_ad"
                                 ) {
                                     NativeAdvancedAdCard(nativeAd = ad)
                                 }
                             }
                             items(
                                 items = sentRestRows,
-                                key = { (_, profile) -> "out_view_rest_${profile.userId}" }
+                                key = { (_, profile) -> "out_view_rest_${profile.userId}" },
+                                contentType = { "viewed_card" }
                             ) { (_, profile) ->
                                 ViewedGridCard(
                                     profile = profile,
+                                    isBw = isBw,
                                     isBlurred = true,
                                     myLocation = myLocation,
                                     unitSystem = unitSystem,
@@ -337,10 +347,12 @@ fun TapsScreen(
                         } else {
                             items(
                                 items = activeSent,
-                                key = { (_, profile) -> "out_view_${profile.userId}" }
+                                key = { (_, profile) -> "out_view_${profile.userId}" },
+                                contentType = { "viewed_card" }
                             ) { (_, profile) ->
                                 ViewedGridCard(
                                     profile = profile,
+                                    isBw = isBw,
                                     isBlurred = true,
                                     myLocation = myLocation,
                                     unitSystem = unitSystem,
@@ -572,16 +584,14 @@ private fun TapRowCard(
 @Composable
 private fun ViewedGridCard(
     profile: DiscoveryProfile,
+    isBw: Boolean,
     isBlurred: Boolean,
     myLocation: LocationCoords?,
     unitSystem: UnitSystem,
     onClick: () -> Unit
 ) {
-    val isBw = LocalIsMonochromeTheme.current
     val distance = computeDistanceMeters(myLocation, profile.latitude, profile.longitude)
-    val bitmap = remember(profile.avatarBase64) {
-        ImageUtils.decodeBase64ToImageBitmap(profile.avatarBase64)
-    }
+    val bitmap = ImageUtils.rememberDecodedImageBitmap(profile.avatarBase64, maxDimension = 320)
 
     BeetrootCard(
         onClick = if (isBlurred) null else onClick,

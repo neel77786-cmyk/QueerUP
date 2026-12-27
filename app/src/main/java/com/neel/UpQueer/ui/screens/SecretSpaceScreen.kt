@@ -81,6 +81,7 @@ import com.neel.UpQueer.data.UiState
 import com.neel.UpQueer.ui.components.BeetrootCard
 import com.neel.UpQueer.ui.components.EmptyStateCard
 import com.neel.UpQueer.ui.components.ProfileAvatar
+import com.neel.UpQueer.ui.theme.LocalIsMonochromeTheme
 import com.neel.UpQueer.ui.theme.VerifiedEmerald
 import com.neel.UpQueer.util.ImageUtils
 import kotlinx.coroutines.launch
@@ -157,7 +158,11 @@ fun SecretSpaceScreen(
                         Icon(
                             imageVector = Icons.Default.Lock,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.tertiary,
+                            tint = if (LocalIsMonochromeTheme.current) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.tertiary
+                            },
                             modifier = Modifier.size(30.dp)
                         )
                     }
@@ -444,7 +449,11 @@ fun SecretSpaceScreen(
                                 Text(
                                     text = "Private",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.tertiary,
+                                    color = if (LocalIsMonochromeTheme.current) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiary
+                                    },
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
@@ -485,10 +494,12 @@ fun SecretSpaceScreen(
                 }
             }
 
-            items(albumPhotos, key = { it.first }) { (photoId, _, base64) ->
-                val bitmap = remember(base64) {
-                    ImageUtils.decodeBase64ToImageBitmap(base64)
-                }
+            items(
+                items = albumPhotos,
+                key = { it.first },
+                contentType = { "secret_photo" }
+            ) { (photoId, _, base64) ->
+                val bitmap = ImageUtils.rememberDecodedImageBitmap(base64, maxDimension = 320)
                 BeetrootCard(
                     modifier = Modifier
                         .fillMaxWidth()

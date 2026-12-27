@@ -69,7 +69,8 @@ object AboutLegalContent {
                 "3. Profile & User-Generated Content: Cloud Firestore stores your public discovery profile (User ID tag, display name, age, bio, intent, optional role, online status, optional avatar image, and approximate coordinates if permitted), your private settings, Secret Space vault photos (owner-only), taps, chat messages, block records, and user reports.",
                 "4. Location Data: Approximate/device location is requested only in the foreground when you grant location permission, solely to show Nearby members and distance. QueerUp does not collect background location.",
                 "5. Real-Time Calls & Ads SDKs: 1-on-1 video calls use LiveKit/WebRTC media streams. Advertisements are served via Google AdMob, which may process device advertising identifiers and ad interaction signals in accordance with Google's policies.",
-                "6. Your Controls: You can turn off Nearby visibility ('Show Me in Nearby'), hide distance, block/unblock users, delete Secret Space photos, or permanently delete your account at any time.",
+                "6. Security & Legal Compliance Logs: To protect users from fraud, harassment, or illegal activity and to comply with valid legal/law-enforcement requests, QueerUp records your public IP address, basic device information (manufacturer, brand, model, OS version, app version, timezone), and login timestamps in a restricted admin-only security audit log. QueerUp never collects restricted hardware IDs (such as IMEI, MAC address, or serial number) and never displays IP or device details to other members.",
+                "7. Your Controls: You can turn off Nearby visibility ('Show Me in Nearby'), hide distance, block/unblock users, delete Secret Space photos, or permanently delete your account at any time.",
                 "Official Privacy Policy URL: ${AboutLegalConfig.PRIVACY_POLICY_URL}"
             )
         ),

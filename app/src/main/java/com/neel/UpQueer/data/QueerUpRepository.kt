@@ -16,17 +16,36 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlin.math.abs
 
 private val Context.queerUpDataStore: DataStore<Preferences> by preferencesDataStore(name = "queerup_prefs")
+
+private val PREF_THEME_MODE = stringPreferencesKey("theme_mode")
+private val PREF_BW_UNLOCKED_UNTIL = longPreferencesKey("bw_unlocked_until_ms")
+
+fun observeCachedThemeModeFromPrefs(context: Context): Flow<ThemeMode> =
+    context.applicationContext.queerUpDataStore.data.map { prefs ->
+        ThemeMode.fromWire(prefs[PREF_THEME_MODE])
+    }
+
+fun observeBwUnlockedUntilMsFromPrefs(context: Context): Flow<Long> =
+    context.applicationContext.queerUpDataStore.data.map { prefs ->
+        prefs[PREF_BW_UNLOCKED_UNTIL] ?: 0L
+    }
 
 class QueerUpRepository(
     private val db: FirebaseFirestore,
@@ -89,6 +108,12 @@ class QueerUpRepository(
             .getLong(peerUid, 0L)
     }
 
+    fun getReadRoomSignature(uid: String, roomId: String): String? {
+        val ctx = appContext ?: return null
+        return ctx.getSharedPreferences("queerup_read_chats_$uid", Context.MODE_PRIVATE)
+            .getString("__room_sig__$roomId", null)
+    }
+
     fun getNotifiedChatTimestamp(uid: String, roomId: String): Long {
         val ctx = appContext ?: return 0L
         return ctx.getSharedPreferences("queerup_notified_chats_$uid", Context.MODE_PRIVATE)
@@ -101,14 +126,139 @@ class QueerUpRepository(
             .edit().putLong(roomId, tsMs).apply()
     }
 
+    fun getNotificationPreferences(uid: String): com.neel.UpQueer.notifications.NotificationPreferences {
+        val ctx = appContext ?: return com.neel.UpQueer.notifications.NotificationPreferences()
+        return com.neel.UpQueer.notifications.NotificationHelper.loadPreferences(ctx, uid)
+    }
+
+    fun emitSystemNotification(
+        uid: String,
+        title: String,
+        body: String,
+        category: com.neel.UpQueer.notifications.NotificationCategory,
+        openRoute: String? = null,
+        peerUid: String? = null
+    ) {
+        val ctx = appContext ?: return
+        com.neel.UpQueer.notifications.NotificationHelper.showSystemNotification(
+            context = ctx,
+            userId = uid,
+            title = title,
+            body = body,
+            category = category,
+            openRoute = openRoute,
+            peerUid = peerUid
+        )
+    }
+
+    suspend fun saveFcmToken(uid: String, token: String) {
+        if (uid.isBlank() || token.isBlank()) return
+        try {
+            ensureUserSettingsInitialized(uid)
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "fcmToken" to token,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+        } catch (_: Exception) {}
+    }
+
+    fun syncReadChatState(uid: String, roomId: String, peerUid: String, readTs: Long, roomSig: String?) {
+        if (uid.isBlank() || roomId.isBlank() || peerUid.isBlank()) return
+        val updates = hashMapOf<String, Any>(
+            "readChats.$peerUid" to readTs,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (!roomSig.isNullOrBlank()) {
+            updates["readRoomSigs.$roomId"] = roomSig
+        }
+        db.collection("users").document(uid)
+            .update(updates)
+            .addOnFailureListener {
+                // Ignore if settings doc not created yet or rules not yet deployed
+            }
+    }
+
+    fun syncTapsSeenState(uid: String, seenTapIds: Set<String>, lastSeenAt: Long) {
+        if (uid.isBlank()) return
+        val boundedIds = seenTapIds.toList().takeLast(200)
+        db.collection("users").document(uid)
+            .update(
+                mapOf(
+                    "seenTapIds" to boundedIds,
+                    "tapsLastSeenAt" to lastSeenAt,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            .addOnFailureListener {
+                // Ignore if settings doc not created yet or rules not yet deployed
+            }
+    }
+
+    suspend fun deleteChatPermanently(roomId: String, peerUid: String, deletedTs: Long): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        if (roomId.isBlank()) return Result.failure(IllegalArgumentException("Invalid room."))
+        return try {
+            // 1. Delete all message documents in Firestore batches
+            val messagesRef = db.collection("chats").document(roomId).collection("messages")
+            val msgSnap = messagesRef.whereArrayContains("participants", uid).get().await()
+            if (!msgSnap.isEmpty) {
+                for (chunk in msgSnap.documents.chunked(400)) {
+                    val batch = db.batch()
+                    chunk.forEach { doc -> batch.delete(doc.reference) }
+                    batch.commit().await()
+                }
+            }
+            // 2. Delete the chat summary document (requires updated firestore.rules)
+            try {
+                db.collection("chats").document(roomId).delete().await()
+            } catch (_: Exception) {
+                // Gracefully fall through to persistent deletedChats marker if rules not deployed yet
+            }
+            // 3. Persist deletion marker on users/{uid} so deleted chat never reappears after reinstall
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "deletedChats.$roomId" to deletedTs,
+                        "readRoomSigs.$roomId" to FieldValue.delete(),
+                        "readChats.$peerUid" to deletedTs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "chats/$roomId")
+            Result.failure(e)
+        }
+    }
+
     // --- Firestore Real-Time Streams ---
 
     fun observeMyProfile(userId: String): Flow<DiscoveryProfile?> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user mismatch." }
         val path = "profiles/$uid"
+        val docRef = db.collection("profiles").document(uid)
+        try {
+            val cached = docRef.get(Source.CACHE).await()
+            if (cached.exists()) {
+                emit(
+                    cached.toObject(
+                        DiscoveryProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                )
+            }
+        } catch (_: Exception) {}
         emitAll(
-            db.collection("profiles").document(uid)
+            docRef
                 .snapshots()
                 .map { snapshot ->
                     if (snapshot.exists()) {
@@ -145,12 +295,183 @@ class QueerUpRepository(
         )
     }
 
+    /**
+     * Pages through discoverable profiles in Firestore and extracts only lightweight metadata
+     * stubs (discarding large fields such as avatarBase64 and bio) for global distance sorting
+     * without holding all full profiles in memory at once.
+     */
+    suspend fun fetchDiscoverableProfileStubs(
+        pageSize: Int = 100,
+        source: Source = Source.DEFAULT
+    ): Result<List<NearbyProfileStub>> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        val path = "profiles"
+        return try {
+            val stubsByUid = LinkedHashMap<String, NearbyProfileStub>()
+            var lastDoc: DocumentSnapshot? = null
+            while (true) {
+                var query = db.collection("profiles")
+                    .whereEqualTo("discoverable", true)
+                    .limit(pageSize.toLong())
+                if (lastDoc != null) {
+                    query = query.startAfter(lastDoc)
+                }
+                val snap = query.get(source).await()
+                if (snap.isEmpty) break
+
+                for (doc in snap.documents) {
+                    val userId = (doc.getString("userId") ?: doc.id).trim()
+                    if (userId.isBlank() || userId == uid) continue
+                    val updatedMs = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.toDate()?.time
+                    val createdMs = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.toDate()?.time
+                    val stub = NearbyProfileStub(
+                        userId = userId,
+                        userIdTag = doc.getString("userIdTag") ?: "",
+                        displayName = doc.getString("displayName") ?: "",
+                        age = doc.getLong("age") ?: 22L,
+                        lookingFor = doc.getString("lookingFor") ?: "Dates",
+                        playRole = doc.getString("playRole") ?: "",
+                        online = doc.getBoolean("online") ?: false,
+                        discoverable = doc.getBoolean("discoverable") ?: true,
+                        showDistance = doc.getBoolean("showDistance") ?: true,
+                        moderationStatus = doc.getString("moderationStatus") ?: "active",
+                        latitude = doc.getDouble("latitude"),
+                        longitude = doc.getDouble("longitude"),
+                        lastActiveMs = updatedMs ?: createdMs ?: 0L,
+                        hasAvatar = !doc.getString("avatarBase64").isNullOrBlank()
+                    )
+                    stubsByUid[userId] = stub
+                }
+
+                if (snap.documents.size < pageSize) break
+                lastDoc = snap.documents.last()
+            }
+            Result.success(stubsByUid.values.toList())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Hydrates a batch of full DiscoveryProfile documents (typically 20 for a Nearby page),
+     * reading from Firestore's local persistence cache first to avoid extra network reads,
+     * and falling back to server only on a cache miss.
+     */
+    suspend fun fetchProfilesByIds(userIds: List<String>): Result<Map<String, DiscoveryProfile>> {
+        if (userIds.isEmpty()) return Result.success(emptyMap())
+        return try {
+            requireUserId()
+            val distinctIds = userIds.asSequence().filter { it.isNotBlank() }.distinct().toList()
+            if (distinctIds.isEmpty()) return Result.success(emptyMap())
+            val result = LinkedHashMap<String, DiscoveryProfile>(distinctIds.size)
+            coroutineScope {
+                for (batch in distinctIds.chunked(8)) {
+                    val fetched = batch.map { targetUid ->
+                        async(Dispatchers.IO) {
+                            targetUid to fetchProfileById(targetUid)
+                        }
+                    }.awaitAll()
+                    for ((uid, profile) in fetched) {
+                        if (profile != null) {
+                            result[uid] = profile
+                        }
+                    }
+                }
+            }
+            Result.success(result)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "profiles")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchProfileById(userId: String, forceServer: Boolean = false): DiscoveryProfile? {
+        if (userId.isBlank()) return null
+        val docRef = db.collection("profiles").document(userId)
+        val snap = if (forceServer) {
+            docRef.get(Source.DEFAULT).await()
+        } else {
+            val cachedSnap = try {
+                docRef.get(Source.CACHE).await()
+            } catch (_: Exception) {
+                null
+            }
+            if (cachedSnap != null && cachedSnap.exists()) {
+                cachedSnap
+            } else {
+                docRef.get(Source.DEFAULT).await()
+            }
+        }
+        return if (snap.exists()) {
+            snap.toObject(
+                DiscoveryProfile::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+        } else null
+    }
+
+    fun observeMyBlockedUserIds(userId: String): Flow<Set<String>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        emitAll(
+            db.collection("blocks")
+                .whereEqualTo("blockerUid", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { it.getString("blockedUid")?.takeIf { b -> b.isNotBlank() } }.toSet()
+                }
+                .catch {
+                    emit(emptySet())
+                }
+        )
+    }
+
+    fun observeBlockedByUsers(userId: String): Flow<Set<String>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch." }
+        emitAll(
+            db.collection("blocks")
+                .whereEqualTo("blockedUid", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { it.getString("blockerUid")?.takeIf { b -> b.isNotBlank() } }.toSet()
+                }
+                .catch {
+                    // Gracefully degrade if Firestore rules do not yet allow querying blockedUid == auth.uid
+                    emit(emptySet())
+                }
+        )
+    }
+
     fun observeUserSettings(userId: String): Flow<UserAccountSettings?> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user mismatch." }
         val path = "users/$uid"
+        val docRef = db.collection("users").document(uid)
+        try {
+            val cached = docRef.get(Source.CACHE).await()
+            if (cached.exists()) {
+                emit(
+                    cached.toObject(
+                        UserAccountSettings::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                )
+            }
+        } catch (_: Exception) {}
         emitAll(
-            db.collection("users").document(uid)
+            docRef
                 .snapshots()
                 .map { snapshot ->
                     if (snapshot.exists()) {
@@ -182,6 +503,7 @@ class QueerUpRepository(
                         photo.copy(imageData = ChatCrypto.decrypt("secret_$uid", photo.imageData))
                     }.sortedByDescending { it.createdAt?.seconds ?: 0L }
                 }
+                .flowOn(Dispatchers.Default)
                 .catch { error ->
                     logStreamError(error, OperationType.LIST, path, uid)
                     throw error
@@ -193,9 +515,20 @@ class QueerUpRepository(
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user mismatch." }
         val path = "taps"
+        val query = db.collection("taps").whereEqualTo("fromUid", uid)
+        try {
+            val cached = query.get(Source.CACHE).await()
+            if (!cached.isEmpty) {
+                emit(
+                    cached.toObjects(
+                        TapRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                )
+            }
+        } catch (_: Exception) {}
         emitAll(
-            db.collection("taps")
-                .whereEqualTo("fromUid", uid)
+            query
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -214,9 +547,20 @@ class QueerUpRepository(
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user mismatch." }
         val path = "taps"
+        val query = db.collection("taps").whereEqualTo("toUid", uid)
+        try {
+            val cached = query.get(Source.CACHE).await()
+            if (!cached.isEmpty) {
+                emit(
+                    cached.toObjects(
+                        TapRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                )
+            }
+        } catch (_: Exception) {}
         emitAll(
-            db.collection("taps")
-                .whereEqualTo("toUid", uid)
+            query
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -235,9 +579,20 @@ class QueerUpRepository(
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user mismatch." }
         val path = "chats"
+        val query = db.collection("chats").whereArrayContains("participants", uid)
+        try {
+            val cached = query.get(Source.CACHE).await()
+            if (!cached.isEmpty) {
+                emit(
+                    cached.toObjects(
+                        ChatRoom::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.lastUpdated?.toDate()?.time ?: System.currentTimeMillis() }
+                )
+            }
+        } catch (_: Exception) {}
         emitAll(
-            db.collection("chats")
-                .whereArrayContains("participants", uid)
+            query
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -280,6 +635,7 @@ class QueerUpRepository(
                         (ts?.seconds ?: 0L) * 1_000_000_000L + (ts?.nanoseconds ?: 0)
                     }
                 }
+                .flowOn(Dispatchers.Default)
                 .catch { error ->
                     logStreamError(error, OperationType.LIST, path, uid)
                     throw error
@@ -393,6 +749,22 @@ class QueerUpRepository(
                     createMap["longitude"] = location.longitude
                 }
                 docRef.set(createMap).await()
+                // Save exact birthYear privately on users/{uid} for account-deletion verification
+                try {
+                    val birthYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) - age
+                    if (birthYear in 1900..2100) {
+                        db.collection("users").document(uid)
+                            .update(
+                                mapOf(
+                                    "birthYear" to birthYear.toLong(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                            .await()
+                    }
+                } catch (_: Exception) {
+                    // Best-effort; falls back to exact currentYear - profile.age if rules not deployed yet
+                }
             } else {
                 val updateMap = mutableMapOf<String, Any>(
                     "displayName" to cleanName,
@@ -666,6 +1038,20 @@ class QueerUpRepository(
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                try {
+                    val token = auth.currentUser?.getIdToken(false)?.await()?.token.orEmpty()
+                    if (token.isNotBlank()) {
+                        com.neel.UpQueer.auth.VercelOtpService.sendPushNotification(
+                            idToken = token,
+                            recipientUid = targetUid,
+                            type = "tap",
+                            title = "New Tap Received",
+                            body = "$safeName sent you a Tap ♥",
+                            peerUid = uid,
+                            route = "taps"
+                        )
+                    }
+                } catch (_: Exception) {}
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -693,6 +1079,20 @@ class QueerUpRepository(
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                try {
+                    val token = auth.currentUser?.getIdToken(false)?.await()?.token.orEmpty()
+                    if (token.isNotBlank()) {
+                        com.neel.UpQueer.auth.VercelOtpService.sendPushNotification(
+                            idToken = token,
+                            recipientUid = targetUid,
+                            type = "tap",
+                            title = "New Tap Received",
+                            body = "$safeName sent you a Tap ♥",
+                            peerUid = uid,
+                            route = "taps"
+                        )
+                    }
+                } catch (_: Exception) {}
             }
         } catch (_: Exception) {}
     }
@@ -912,6 +1312,30 @@ class QueerUpRepository(
 
             batch.set(msgRef, msgPayload)
             batch.commit().await()
+
+            // Trigger FCM push so closed/locked-screen recipients still get notified
+            try {
+                val isCallInvite = cleanText.startsWith("CALL_INVITE|")
+                val isOtherCallSignal = !isCallInvite && cleanText.startsWith("CALL_")
+                if (!isOtherCallSignal) {
+                    val token = auth.currentUser?.getIdToken(false)?.await()?.token.orEmpty()
+                    if (token.isNotBlank()) {
+                        val senderDisplayName = mergedParticipantNames[uid]?.takeIf { it.isNotBlank() } ?: "Member"
+                        val pushTitle = if (isCallInvite) "Video Call from $senderDisplayName" else "Message from $senderDisplayName"
+                        val pushBody = if (isCallInvite) "Incoming Video Call" else previewText
+                        com.neel.UpQueer.auth.VercelOtpService.sendPushNotification(
+                            idToken = token,
+                            recipientUid = recipientUid,
+                            type = if (isCallInvite) "call" else "message",
+                            title = pushTitle,
+                            body = pushBody,
+                            peerUid = uid,
+                            route = "chat/$uid"
+                        )
+                    }
+                }
+            } catch (_: Exception) {}
+
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -932,14 +1356,36 @@ class QueerUpRepository(
         val blockId = "${uid}_${targetUid}"
         val blockRef = db.collection("blocks").document(blockId)
         return try {
-            blockRef.set(
-                mapOf(
-                    "blockerUid" to uid,
-                    "blockedUid" to targetUid,
-                    "createdAt" to FieldValue.serverTimestamp()
+            ensureUserSettingsInitialized(uid)
+            try {
+                blockRef.set(
+                    mapOf(
+                        "blockerUid" to uid,
+                        "blockedUid" to targetUid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code != FirebaseFirestoreException.Code.ALREADY_EXISTS &&
+                    e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED
+                ) {
+                    throw e
+                }
+                val existsSnap = try { blockRef.get().await() } catch (_: Exception) { null }
+                if (existsSnap == null || !existsSnap.exists()) {
+                    throw e
+                }
+            }
+            // Atomically append to hiddenUserIds so quick/concurrent blocks never overwrite each other
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "hiddenUserIds" to FieldValue.arrayUnion(targetUid),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
-            updateSettings(hiddenUserIds = updatedHiddenList)
+                .await()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -957,10 +1403,18 @@ class QueerUpRepository(
         val blockId = "${uid}_${targetUid}"
         val blockRef = db.collection("blocks").document(blockId)
         return try {
-            try {
-                blockRef.delete().await()
-            } catch (_: Exception) {}
-            updateSettings(hiddenUserIds = updatedHiddenList)
+            // Delete the authoritative server-side block record first; do NOT swallow failures
+            blockRef.delete().await()
+            ensureUserSettingsInitialized(uid)
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "hiddenUserIds" to FieldValue.arrayRemove(targetUid),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1184,6 +1638,85 @@ class QueerUpRepository(
         }
     }
 
+    suspend fun scheduleAccountDeletion(): Result<Long> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        return try {
+            val nowMs = System.currentTimeMillis()
+            val scheduledMs = nowMs + ACCOUNT_DELETION_GRACE_MS
+            val scheduledTs = com.google.firebase.Timestamp(java.util.Date(scheduledMs))
+
+            // Atomically hide profile and record 45-day recovery deadline
+            val batch = db.batch()
+            val profileRef = db.collection("profiles").document(uid)
+            val userRef = db.collection("users").document(uid)
+            batch.update(
+                profileRef,
+                mapOf(
+                    "discoverable" to false,
+                    "online" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                userRef,
+                mapOf(
+                    "deletionRequestedAt" to FieldValue.serverTimestamp(),
+                    "deletionScheduledFor" to scheduledTs,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+
+            Result.success(scheduledMs)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                Result.failure(
+                    IllegalStateException("PERMISSION_DENIED: Please publish the latest firestore.rules in Firebase Console.")
+                )
+            } else {
+                handleFirestoreError(e, OperationType.UPDATE, "users/$uid")
+                Result.failure(e)
+            }
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reactivateAccount(): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Must be signed in"))
+        return try {
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "deletionRequestedAt" to FieldValue.delete(),
+                        "deletionScheduledFor" to FieldValue.delete(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            db.collection("profiles").document(uid)
+                .update(
+                    mapOf(
+                        "discoverable" to true,
+                        "online" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteMyAccount(): Result<Unit> {
         val user = auth.currentUser
             ?: return Result.failure(IllegalStateException("Must be signed in"))
@@ -1211,6 +1744,65 @@ class QueerUpRepository(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /**
+     * Silently records the user's public IP address and safe device metadata in the
+     * restricted security_logs/{uid} collection (plus an append-only session entry)
+     * for fraud prevention and lawful compliance requests. Never touches public profiles.
+     */
+    suspend fun recordSecurityAuditLog() {
+        val user = auth.currentUser ?: return
+        val uid = user.uid
+        try {
+            val snap = com.neel.UpQueer.util.SecurityAuditHelper.collectSnapshot()
+            val email = user.email?.trim()?.take(160)
+            val baseMap = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "ipAddress" to snap.ipAddress,
+                "manufacturer" to snap.manufacturer,
+                "brand" to snap.brand,
+                "model" to snap.model,
+                "device" to snap.device,
+                "androidVersion" to snap.androidVersion,
+                "sdkInt" to snap.sdkInt.toLong(),
+                "appVersion" to snap.appVersion,
+                "timezone" to snap.timezone
+            )
+            if (!email.isNullOrBlank()) {
+                baseMap["email"] = email
+            }
+
+            val logRef = db.collection("security_logs").document(uid)
+            val existingSnap = try { logRef.get().await() } catch (_: Exception) { null }
+            if (existingSnap == null || !existingSnap.exists()) {
+                val createMap = baseMap.toMutableMap().apply {
+                    put("lastLoginAt", FieldValue.serverTimestamp())
+                    put("createdAt", FieldValue.serverTimestamp())
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                logRef.set(createMap).await()
+            } else {
+                val updateMap = baseMap.toMutableMap().apply {
+                    put("lastLoginAt", FieldValue.serverTimestamp())
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                logRef.update(updateMap).await()
+            }
+
+            // Append immutable session entry (admin-readable only, cannot be updated or deleted)
+            val sessionId = "${System.currentTimeMillis()}"
+            val sessionMap = baseMap.toMutableMap().apply {
+                put("createdAt", FieldValue.serverTimestamp())
+            }
+            logRef.collection("sessions").document(sessionId).set(sessionMap).await()
+        } catch (_: Exception) {
+            // Non-blocking audit log; never disrupt user sign-in or app flow
+        }
+    }
+
+    private companion object {
+        const val ACCOUNT_DELETION_GRACE_MS = 45L * 24L * 60L * 60L * 1000L
     }
 
     private fun logStreamError(error: Throwable, op: OperationType, path: String, expectedUid: String) {

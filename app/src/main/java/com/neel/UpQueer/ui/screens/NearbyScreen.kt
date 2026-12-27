@@ -23,6 +23,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -108,36 +111,56 @@ fun NearbyScreen(
     columns: Int = 3,
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
+    isLoadingMore: Boolean = false,
+    hasMoreProfiles: Boolean = false,
+    loadMoreError: String? = null,
+    onLoadMore: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var selectedRoleFilter by remember { mutableStateOf("All") }
-    var selectedStatusFilter by remember { mutableStateOf("All") }
-    var showRoleMenu by remember { mutableStateOf(false) }
-    var showStatusMenu by remember { mutableStateOf(false) }
+    val gridState = rememberLazyGridState()
 
     val displayedItems = remember(nearbyState, selectedRoleFilter, selectedStatusFilter) {
         if (nearbyState is UiState.Success) {
-            nearbyState.data.filter { item ->
-                val role = item.profile.playRole.trim()
-                val matchesRole = when (selectedRoleFilter) {
-                    "All" -> true
-                    "Top" -> role.equals("Top", ignoreCase = true) || role.equals("Vers Top", ignoreCase = true)
-                    "Bottom" -> role.equals("Bottom", ignoreCase = true) || role.equals("Vers Bottom", ignoreCase = true)
-                    "Vers" -> role.contains("Vers", ignoreCase = true)
-                    else -> true
+            nearbyState.data
+                .distinctBy { it.profile.userId }
+                .filter { item ->
+                    val role = item.profile.playRole.trim()
+                    val matchesRole = when (selectedRoleFilter) {
+                        "All" -> true
+                        "Top" -> role.equals("Top", ignoreCase = true) || role.equals("Vers Top", ignoreCase = true)
+                        "Bottom" -> role.equals("Bottom", ignoreCase = true) || role.equals("Vers Bottom", ignoreCase = true)
+                        "Vers" -> role.contains("Vers", ignoreCase = true)
+                        else -> true
+                    }
+                    val matchesStatus = when (selectedStatusFilter) {
+                        "Online" -> item.profile.online
+                        "Offline" -> !item.profile.online
+                        else -> true
+                    }
+                    matchesRole && matchesStatus
                 }
-                val matchesStatus = when (selectedStatusFilter) {
-                    "Online" -> item.profile.online
-                    "Offline" -> !item.profile.online
-                    else -> true
-                }
-                matchesRole && matchesStatus
-            }
         } else {
             emptyList()
         }
     }
 
+    val shouldLoadMore by remember(hasMoreProfiles, isLoadingMore, loadMoreError) {
+        derivedStateOf {
+            val layoutInfo = gridState.layoutInfo
+            val totalItems = layoutInfo.totalItemsCount
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            hasMoreProfiles && !isLoadingMore && loadMoreError == null &&
+                totalItems > 0 && lastVisible >= totalItems - 4
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore) {
+        if (shouldLoadMore) {
+            onLoadMore()
+        }
+    }
+
+    val isBw = LocalIsMonochromeTheme.current
     val nativeAd1 = rememberNativeAd(NativeAdUnits.nearbyNativeUnit1())
     val nativeAd2 = rememberNativeAd(NativeAdUnits.nearbyNativeUnit2())
 
@@ -147,6 +170,7 @@ fun NearbyScreen(
         modifier = modifier.fillMaxSize()
     ) {
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(columns),
             contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -292,7 +316,7 @@ fun NearbyScreen(
                         title = "Couldn't load nearby people",
                         subtitle = nearbyState.message,
                         actionLabel = "Retry",
-                        onAction = onResetFilters
+                        onAction = onRefresh
                     )
                 }
             }
@@ -314,10 +338,12 @@ fun NearbyScreen(
 
                     items(
                         items = firstChunk,
-                        key = { it.profile.userId }
+                        key = { it.profile.userId },
+                        contentType = { "profile_card" }
                     ) { item ->
                         NearbyProfileCard(
                             item = item,
+                            isBw = isBw,
                             unitSystem = unitSystem,
                             hasActiveChat = (messageCountsByPeer[item.profile.userId] ?: 0) > 0,
                             onClick = { onProfileClick(item) }
@@ -327,7 +353,8 @@ fun NearbyScreen(
                     nativeAd1?.let { ad ->
                         item(
                             key = "nearby_native_ad_1",
-                            span = { GridItemSpan(maxLineSpan) }
+                            span = { GridItemSpan(maxLineSpan) },
+                            contentType = "native_ad"
                         ) {
                             NativeAdvancedAdCard(nativeAd = ad)
                         }
@@ -336,10 +363,12 @@ fun NearbyScreen(
                     if (secondChunk.isNotEmpty()) {
                         items(
                             items = secondChunk,
-                            key = { it.profile.userId }
+                            key = { it.profile.userId },
+                            contentType = { "profile_card" }
                         ) { item ->
                             NearbyProfileCard(
                                 item = item,
+                                isBw = isBw,
                                 unitSystem = unitSystem,
                                 hasActiveChat = (messageCountsByPeer[item.profile.userId] ?: 0) > 0,
                                 onClick = { onProfileClick(item) }
@@ -349,7 +378,8 @@ fun NearbyScreen(
                         nativeAd2?.let { ad ->
                             item(
                                 key = "nearby_native_ad_2",
-                                span = { GridItemSpan(maxLineSpan) }
+                                span = { GridItemSpan(maxLineSpan) },
+                                contentType = "native_ad"
                             ) {
                                 NativeAdvancedAdCard(nativeAd = ad)
                             }
@@ -359,14 +389,71 @@ fun NearbyScreen(
                     if (remainingChunk.isNotEmpty()) {
                         items(
                             items = remainingChunk,
-                            key = { it.profile.userId }
+                            key = { it.profile.userId },
+                            contentType = { "profile_card" }
                         ) { item ->
                             NearbyProfileCard(
                                 item = item,
+                                isBw = isBw,
                                 unitSystem = unitSystem,
                                 hasActiveChat = (messageCountsByPeer[item.profile.userId] ?: 0) > 0,
                                 onClick = { onProfileClick(item) }
                             )
+                        }
+                    }
+
+                    // Pagination footer: loading indicator, error retry, or end-of-list message
+                    item(
+                        key = "nearby_pagination_footer",
+                        span = { GridItemSpan(maxLineSpan) }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                isLoadingMore -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = "Loading more profiles...",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                loadMoreError != null -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = loadMoreError,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                        TextButton(onClick = onLoadMore) {
+                                            Text("Retry")
+                                        }
+                                    }
+                                }
+                                !hasMoreProfiles -> {
+                                    Text(
+                                        text = "You've seen all available profiles.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -379,15 +466,13 @@ fun NearbyScreen(
 @Composable
 private fun NearbyProfileCard(
     item: QueerUpViewModel.NearbyItem,
+    isBw: Boolean,
     unitSystem: UnitSystem,
     hasActiveChat: Boolean,
     onClick: () -> Unit
 ) {
-    val isBw = LocalIsMonochromeTheme.current
     val profile = item.profile
-    val bitmap = remember(profile.avatarBase64) {
-        ImageUtils.decodeBase64ToImageBitmap(profile.avatarBase64)
-    }
+    val bitmap = ImageUtils.rememberDecodedImageBitmap(profile.avatarBase64, maxDimension = 320)
 
     BeetrootCard(
         onClick = onClick,

@@ -69,6 +69,8 @@ import com.neel.UpQueer.ui.components.BeetrootCard
 @Composable
 fun AboutLegalScreen(
     onBack: () -> Unit,
+    userAge: Int = 0,
+    storedBirthYear: Int = 0,
     isDeletingAccount: Boolean = false,
     onDeleteAccount: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -78,6 +80,9 @@ fun AboutLegalScreen(
     var expandedSectionId by remember { mutableStateOf<String?>("about") }
     var linkStatusMessage by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var showBirthYearDialog by remember { mutableStateOf(false) }
+    var birthYearInput by remember { mutableStateOf("") }
+    var birthYearError by remember { mutableStateOf<String?>(null) }
 
     fun openExternalUrl(label: String, url: String) {
         if (!AboutLegalConfig.isLiveUrl(url)) {
@@ -265,9 +270,17 @@ fun AboutLegalScreen(
         }
     }
 
-    if (showDeleteConfirmDialog) {
+    if (showDeleteConfirmDialog && !showBirthYearDialog) {
+        // Step 1: Ask for Birth Year confirmation before showing final 45-day deletion message
+        val currentYear = remember { java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) }
         AlertDialog(
-            onDismissRequest = { if (!isDeletingAccount) showDeleteConfirmDialog = false },
+            onDismissRequest = {
+                if (!isDeletingAccount) {
+                    showDeleteConfirmDialog = false
+                    birthYearInput = ""
+                    birthYearError = null
+                }
+            },
             icon = {
                 Icon(
                     imageVector = Icons.Default.DeleteForever,
@@ -275,16 +288,114 @@ fun AboutLegalScreen(
                     tint = MaterialTheme.colorScheme.error
                 )
             },
-            title = { Text("Permanently Delete Account?") },
+            title = { Text("Verify Your Birth Year") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "To continue account deletion, please enter your 4-digit birth year to verify it matches your profile.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = birthYearInput,
+                        onValueChange = { raw ->
+                            birthYearInput = raw.filter { it.isDigit() }.take(4)
+                            birthYearError = null
+                        },
+                        label = { Text("Birth Year (e.g. 1998)") },
+                        singleLine = true,
+                        isError = birthYearError != null,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delete_birth_year_input")
+                    )
+                    if (birthYearError != null) {
+                        Text(
+                            text = birthYearError ?: "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val enteredYear = birthYearInput.toIntOrNull()
+                        val expectedYear = when {
+                            storedBirthYear > 0 -> storedBirthYear
+                            userAge > 0 -> currentYear - userAge
+                            else -> null
+                        }
+                        when {
+                            enteredYear == null || birthYearInput.length != 4 -> {
+                                birthYearError = "Please enter a valid 4-digit birth year."
+                            }
+                            expectedYear == null -> {
+                                birthYearError = "Could not verify your birth year. Please update your profile age first."
+                            }
+                            enteredYear != expectedYear -> {
+                                birthYearError = "Wrong birth year! Please enter the exact birth year used when creating your account."
+                            }
+                            else -> {
+                                birthYearError = null
+                                showBirthYearDialog = true
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Verify & Continue")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirmDialog = false
+                        birthYearInput = ""
+                        birthYearError = null
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showBirthYearDialog) {
+        // Step 2: 45-Day Soft-Delete Confirmation Message
+        AlertDialog(
+            onDismissRequest = {
+                if (!isDeletingAccount) {
+                    showBirthYearDialog = false
+                    showDeleteConfirmDialog = false
+                    birthYearInput = ""
+                }
+            },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.DeleteForever,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Account Deletion Scheduled") },
             text = {
                 Text(
-                    "This will permanently delete your profile, private settings, Secret Space photos, and authentication account. This action cannot be undone."
+                    "Your birth year matched.\n\nYour profile will be hidden immediately and scheduled for permanent deletion after 45 days. If you log in again within 45 days, your account will be reactivated automatically. Otherwise, your account and all data will be permanently deleted."
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
+                        showBirthYearDialog = false
                         showDeleteConfirmDialog = false
+                        birthYearInput = ""
                         onDeleteAccount()
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -292,11 +403,17 @@ fun AboutLegalScreen(
                         contentColor = MaterialTheme.colorScheme.onError
                     )
                 ) {
-                    Text("Yes, Delete")
+                    Text("Delete Account")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirmDialog = false }) {
+                TextButton(
+                    onClick = {
+                        showBirthYearDialog = false
+                        showDeleteConfirmDialog = false
+                        birthYearInput = ""
+                    }
+                ) {
                     Text("Cancel")
                 }
             }

@@ -225,4 +225,47 @@ object VercelOtpService {
             Log.w(TAG, "sendReportAlert failed (non-fatal)", e)
         }
     }
+
+    suspend fun sendPushNotification(
+        idToken: String,
+        recipientUid: String,
+        type: String,
+        title: String,
+        body: String,
+        peerUid: String,
+        route: String,
+        baseUrl: String = DEFAULT_BASE_URL
+    ) = withContext(Dispatchers.IO) {
+        if (idToken.isBlank() || recipientUid.isBlank()) return@withContext
+        try {
+            val cleanBase = baseUrl.trimEnd('/')
+            val url = URL("$cleanBase/api/send-push")
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Authorization", "Bearer $idToken")
+                getBypassToken()?.let { token ->
+                    setRequestProperty("x-vercel-protection-bypass", token)
+                }
+            }
+
+            val payload = JSONObject().apply {
+                put("recipientUid", recipientUid)
+                put("type", type)
+                put("title", title)
+                put("body", body)
+                put("peerUid", peerUid)
+                put("route", route)
+            }.toString()
+            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            Log.d(TAG, "sendPushNotification HTTP $code")
+        } catch (e: Exception) {
+            Log.w(TAG, "sendPushNotification failed (non-fatal)", e)
+        }
+    }
 }

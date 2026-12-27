@@ -77,7 +77,16 @@ service cloud.firestore {
              (!('otpHash' in data) || (data.otpHash is string && data.otpHash.size() <= 128)) &&
              (!('otpExpiresAt' in data) || data.otpExpiresAt is timestamp) &&
              (!('otpAttempts' in data) || (data.otpAttempts is int && data.otpAttempts >= 0 && data.otpAttempts <= 10)) &&
-             (!('otpLastSentAt' in data) || (data.otpLastSentAt is timestamp && data.otpLastSentAt <= request.time));
+             (!('otpLastSentAt' in data) || (data.otpLastSentAt is timestamp && data.otpLastSentAt <= request.time)) &&
+             (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 512)) &&
+             (!('readChats' in data) || (data.readChats is map && data.readChats.size() <= 200)) &&
+             (!('readRoomSigs' in data) || (data.readRoomSigs is map && data.readRoomSigs.size() <= 200)) &&
+             (!('deletedChats' in data) || (data.deletedChats is map && data.deletedChats.size() <= 200)) &&
+             (!('seenTapIds' in data) || (data.seenTapIds is list && data.seenTapIds.size() <= 200)) &&
+             (!('tapsLastSeenAt' in data) || data.tapsLastSeenAt is int) &&
+             (!('deletionRequestedAt' in data) || data.deletionRequestedAt is timestamp) &&
+             (!('deletionScheduledFor' in data) || data.deletionScheduledFor is timestamp) &&
+             (!('birthYear' in data) || (data.birthYear is int && data.birthYear >= 1900 && data.birthYear <= 2100));
     }
 
     function isValidSecretPhoto(data) {
@@ -135,7 +144,7 @@ service cloud.firestore {
 
     // --- 1. Public Discovery Profiles (Zero PII) ---
     match /profiles/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin() || existing().discoverable == true);
+      allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn() && (isAdmin() || resource.data.discoverable == true);
 
       allow create: if isOwner(userId) &&
@@ -173,7 +182,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'unitSystem', 'themeMode', 'hiddenUserIds', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'unitSystem', 'themeMode', 'secretPin', 'hiddenUserIds', 'quickGalleryImages', 'verifiedEmail', 'emailVerified', 'otpEmail', 'otpSalt', 'otpHash', 'otpExpiresAt', 'otpAttempts', 'otpLastSentAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'unitSystem', 'themeMode', 'secretPin', 'hiddenUserIds', 'quickGalleryImages', 'verifiedEmail', 'emailVerified', 'otpEmail', 'otpSalt', 'otpHash', 'otpExpiresAt', 'otpAttempts', 'otpLastSentAt', 'fcmToken', 'readChats', 'readRoomSigs', 'deletedChats', 'seenTapIds', 'tapsLastSeenAt', 'deletionRequestedAt', 'deletionScheduledFor', 'birthYear', 'createdAt', 'updatedAt']) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        isValidUserSettings(incoming());
@@ -184,7 +193,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['unitSystem', 'themeMode', 'secretPin', 'hiddenUserIds', 'quickGalleryImages', 'verifiedEmail', 'emailVerified', 'otpEmail', 'otpSalt', 'otpHash', 'otpExpiresAt', 'otpAttempts', 'otpLastSentAt', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['unitSystem', 'themeMode', 'secretPin', 'hiddenUserIds', 'quickGalleryImages', 'verifiedEmail', 'emailVerified', 'otpEmail', 'otpSalt', 'otpHash', 'otpExpiresAt', 'otpAttempts', 'otpLastSentAt', 'fcmToken', 'readChats', 'readRoomSigs', 'deletedChats', 'seenTapIds', 'tapsLastSeenAt', 'deletionRequestedAt', 'deletionScheduledFor', 'birthYear', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -247,7 +256,9 @@ service cloud.firestore {
                        incoming().lastSenderUid == request.auth.uid &&
                        !isBlockedPair(existing().participants[0], existing().participants[1]);
 
-      allow delete: if false;
+      allow delete: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       (request.auth.uid in existing().participants);
 
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(chatId) && (request.auth.uid in existing().participants);
@@ -279,8 +290,8 @@ service cloud.firestore {
 
     // --- 6. Mutual Block Records (Owner-Only Read/Write, Server-Enforced in Chats/Taps) ---
     match /blocks/{blockId} {
-      allow get: if isSignedIn() && isValidId(blockId) && (resource == null || existing().blockerUid == request.auth.uid);
-      allow list: if isSignedIn() && resource.data.blockerUid == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(blockId) && (resource == null || existing().blockerUid == request.auth.uid || existing().blockedUid == request.auth.uid);
+      allow list: if isSignedIn() && (resource.data.blockerUid == request.auth.uid || resource.data.blockedUid == request.auth.uid);
 
       allow create: if isSignedIn() &&
                        isValidId(blockId) &&
@@ -334,6 +345,62 @@ service cloud.firestore {
                        incoming().adminAction in ['none', 'warned', 'suspended', 'banned', 'dismissed'];
 
       allow delete: if false;
+    }
+
+    // --- 9. Restricted Security Audit Logs (Admin-Only Read, Append/Update by Owner, No Delete) ---
+    function isValidSecurityLog(data) {
+      return data.userId is string && isValidId(data.userId) &&
+             data.ipAddress is string && data.ipAddress.size() >= 1 && data.ipAddress.size() <= 64 &&
+             data.manufacturer is string && data.manufacturer.size() <= 64 &&
+             data.brand is string && data.brand.size() <= 64 &&
+             data.model is string && data.model.size() <= 80 &&
+             data.device is string && data.device.size() <= 64 &&
+             data.androidVersion is string && data.androidVersion.size() <= 24 &&
+             data.sdkInt is int && data.sdkInt >= 21 && data.sdkInt <= 50 &&
+             data.appVersion is string && data.appVersion.size() <= 32 &&
+             data.timezone is string && data.timezone.size() <= 64 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160));
+    }
+
+    match /security_logs/{userId} {
+      allow get: if isAdmin() || isOwner(userId);
+      allow list: if isAdmin();
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'ipAddress', 'manufacturer', 'brand', 'model', 'device', 'androidVersion', 'sdkInt', 'appVersion', 'timezone', 'lastLoginAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'ipAddress', 'manufacturer', 'brand', 'model', 'device', 'androidVersion', 'sdkInt', 'appVersion', 'timezone', 'lastLoginAt', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().lastLoginAt is timestamp && incoming().lastLoginAt <= request.time &&
+                       isValidSecurityLog(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly(['userId', 'email', 'ipAddress', 'manufacturer', 'brand', 'model', 'device', 'androidVersion', 'sdkInt', 'appVersion', 'timezone', 'lastLoginAt', 'createdAt', 'updatedAt']) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().lastLoginAt is timestamp && incoming().lastLoginAt <= request.time &&
+                       isValidSecurityLog(incoming());
+
+      allow delete: if false;
+
+      match /sessions/{sessionId} {
+        allow get, list: if isAdmin();
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(sessionId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'ipAddress', 'manufacturer', 'brand', 'model', 'device', 'androidVersion', 'sdkInt', 'appVersion', 'timezone', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'email', 'ipAddress', 'manufacturer', 'brand', 'model', 'device', 'androidVersion', 'sdkInt', 'appVersion', 'timezone', 'createdAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         isValidSecurityLog(incoming());
+
+        allow update, delete: if false;
+      }
     }
   }
 }

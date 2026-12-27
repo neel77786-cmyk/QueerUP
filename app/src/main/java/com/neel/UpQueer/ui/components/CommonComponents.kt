@@ -108,7 +108,8 @@ fun ProfileAvatar(
     modifier: Modifier = Modifier
 ) {
     val isBw = LocalIsMonochromeTheme.current
-    val bitmap = remember(avatarBase64) { ImageUtils.decodeBase64ToImageBitmap(avatarBase64) }
+    val decodeTargetPx = (size.value * 3f).toInt().coerceIn(96, 320)
+    val bitmap = ImageUtils.rememberDecodedImageBitmap(avatarBase64, maxDimension = decodeTargetPx)
     val shape = RoundedCornerShape(cornerRadius)
 
     Box(

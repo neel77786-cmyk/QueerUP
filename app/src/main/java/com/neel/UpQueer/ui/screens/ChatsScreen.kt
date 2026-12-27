@@ -61,6 +61,8 @@ fun ChatsScreen(
     unitSystem: UnitSystem,
     onOpenChat: (String) -> Unit,
     unreadPeerUids: Set<String> = emptySet(),
+    deletedChatsFromServer: Map<String, Long> = emptyMap(),
+    onChatDeleted: (roomId: String, peerUid: String, deletedTs: Long) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -111,6 +113,20 @@ fun ChatsScreen(
     }
     var chatToDelete by remember { mutableStateOf<Pair<String, String>?>(null) } // roomId, peerUid
 
+    val fetchedProfiles = remember { mutableStateMapOf<String, DiscoveryProfile>() }
+    val decryptedLastMessages = remember(currentUserId) {
+        mutableStateMapOf<String, String>().apply {
+            savedChatsPrefs.all.forEach { (roomId, raw) ->
+                val jsonStr = raw as? String ?: return@forEach
+                try {
+                    val obj = org.json.JSONObject(jsonStr)
+                    val preview = obj.optString("decryptedPreview", "")
+                    if (preview.isNotBlank()) put(roomId, preview)
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
     val liveRooms = (chatRoomsState as? UiState.Success)?.data
     LaunchedEffect(liveRooms, profilesByUid) {
         if (liveRooms != null) {
@@ -120,11 +136,15 @@ fun ChatsScreen(
                 val peerUid = room.participants.firstOrNull { it != currentUserId } ?: return@forEach
                 val profile = profilesByUid[peerUid] ?: updated[room.id]?.second
                 updated[room.id] = room to profile
+                val cachedPreview = decryptedLastMessages[room.id].orEmpty()
                 val obj = org.json.JSONObject().apply {
                     put("peerUid", peerUid)
                     put("lastMessage", room.lastMessage)
                     put("lastSenderUid", room.lastSenderUid)
                     put("lastUpdatedMs", room.lastUpdated?.toDate()?.time ?: System.currentTimeMillis())
+                    if (cachedPreview.isNotBlank()) {
+                        put("decryptedPreview", cachedPreview)
+                    }
                     if (profile != null) {
                         put("peerName", profile.displayName)
                         put("peerAge", profile.age)
@@ -138,8 +158,6 @@ fun ChatsScreen(
             savedRoomsMap = updated
         }
     }
-
-    val fetchedProfiles = remember { mutableStateMapOf<String, DiscoveryProfile>() }
 
     val mergedRooms = remember(liveRooms, savedRoomsMap, profilesByUid, fetchedProfiles.size) {
         val byId = LinkedHashMap<String, Pair<ChatRoom, DiscoveryProfile?>>()
@@ -160,35 +178,103 @@ fun ChatsScreen(
     }
 
     LaunchedEffect(mergedRooms) {
+        val db = com.google.firebase.firestore.FirebaseFirestore.getInstance(
+            context.getString(R.string.firestore_database_id)
+        )
+        val encryptedRooms = mergedRooms.map { it.first }.filter { room ->
+            (room.lastMessage == "🔒 Encrypted message" || room.lastMessage.isBlank()) &&
+                !decryptedLastMessages.containsKey(room.id)
+        }
+        encryptedRooms.forEach { room ->
+            val msgQuery = db.collection("chats").document(room.id).collection("messages")
+                .whereArrayContains("participants", currentUserId)
+            val applyLatestDoc: (com.google.firebase.firestore.QuerySnapshot) -> Boolean = { snap ->
+                val latestDoc = snap.documents.maxByOrNull {
+                    it.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+                }
+                if (latestDoc != null) {
+                    val msgType = latestDoc.getString("msgType") ?: "text"
+                    val rawText = latestDoc.getString("text") ?: ""
+                    val plain = com.neel.UpQueer.util.ChatCrypto.decrypt(room.id, rawText).trim()
+                    val previewText = when {
+                        plain == "__DELETED__" -> "Message deleted"
+                        msgType == "photo" -> "📷 Photo"
+                        msgType == "location" -> "📍 Location"
+                        plain.startsWith("CALL_") -> "📹 Video Call"
+                        plain.startsWith("ALBUM_VIEW_REQ|") -> "🔑 Album Request"
+                        plain.startsWith("ALBUM_VIEW_ALLOW|") -> "🔓 Album Unlocked"
+                        plain.startsWith("> ") && plain.contains("\n") ->
+                            plain.substringAfter("\n").trim().replace("\n", " ").take(120)
+                        plain.isNotBlank() -> plain.replace("\n", " ").take(120)
+                        else -> "💬 Message"
+                    }
+                    decryptedLastMessages[room.id] = previewText
+                    val rawExisting = savedChatsPrefs.getString(room.id, null)
+                    try {
+                        val obj = if (rawExisting != null) org.json.JSONObject(rawExisting) else org.json.JSONObject()
+                        obj.put("decryptedPreview", previewText)
+                        savedChatsPrefs.edit().putString(room.id, obj.toString()).apply()
+                    } catch (_: Exception) {}
+                    true
+                } else false
+            }
+            msgQuery.get(com.google.firebase.firestore.Source.CACHE)
+                .addOnSuccessListener { cacheSnap ->
+                    if (!applyLatestDoc(cacheSnap)) {
+                        msgQuery.get(com.google.firebase.firestore.Source.DEFAULT)
+                            .addOnSuccessListener { applyLatestDoc(it) }
+                    }
+                }
+                .addOnFailureListener {
+                    msgQuery.get(com.google.firebase.firestore.Source.DEFAULT)
+                        .addOnSuccessListener { applyLatestDoc(it) }
+                }
+        }
+
         val missingUids = mergedRooms.mapNotNull { (room, prof) ->
             val pUid = room.participants.firstOrNull { it != currentUserId }
-            if (pUid != null && (prof == null || prof.displayName.isBlank()) && !fetchedProfiles.containsKey(pUid)) pUid else null
+            val currentFetched = fetchedProfiles[pUid]
+            val needsFetch = (prof == null || prof.displayName.isBlank()) && (currentFetched == null || currentFetched.displayName.isBlank())
+            if (pUid != null && needsFetch) pUid else null
         }.distinct()
         if (missingUids.isNotEmpty()) {
-            val db = com.google.firebase.firestore.FirebaseFirestore.getInstance(
-                context.getString(R.string.firestore_database_id)
-            )
             missingUids.forEach { pUid ->
-                db.collection("profiles").document(pUid).get()
-                    .addOnSuccessListener { snap ->
-                        snap.toObject(DiscoveryProfile::class.java)?.let { loaded ->
-                            fetchedProfiles[pUid] = loaded
-                            val roomId = com.neel.UpQueer.data.getChatRoomId(currentUserId, pUid)
-                            val existingRoom = mergedRooms.firstOrNull { it.first.id == roomId }?.first
-                            if (existingRoom != null) {
-                                val obj = org.json.JSONObject().apply {
-                                    put("peerUid", pUid)
-                                    put("lastMessage", existingRoom.lastMessage)
-                                    put("lastSenderUid", existingRoom.lastSenderUid)
-                                    put("lastUpdatedMs", existingRoom.lastUpdated?.toDate()?.time ?: System.currentTimeMillis())
-                                    put("peerName", loaded.displayName)
-                                    put("peerAge", loaded.age)
-                                    put("peerInitials", loaded.initials)
-                                    put("peerGradientIndex", loaded.gradientIndex)
+                val profRef = db.collection("profiles").document(pUid)
+                val applyProfileSnap: (com.google.firebase.firestore.DocumentSnapshot) -> Boolean = { snap ->
+                    val loaded = snap.toObject(DiscoveryProfile::class.java)
+                    if (loaded != null && loaded.displayName.isNotBlank()) {
+                        fetchedProfiles[pUid] = loaded
+                        val roomId = com.neel.UpQueer.data.getChatRoomId(currentUserId, pUid)
+                        val existingRoom = mergedRooms.firstOrNull { it.first.id == roomId }?.first
+                        if (existingRoom != null) {
+                            val obj = org.json.JSONObject().apply {
+                                put("peerUid", pUid)
+                                put("lastMessage", existingRoom.lastMessage)
+                                put("lastSenderUid", existingRoom.lastSenderUid)
+                                put("lastUpdatedMs", existingRoom.lastUpdated?.toDate()?.time ?: System.currentTimeMillis())
+                                decryptedLastMessages[roomId]?.takeIf { it.isNotBlank() }?.let {
+                                    put("decryptedPreview", it)
                                 }
-                                savedChatsPrefs.edit().putString(roomId, obj.toString()).apply()
+                                put("peerName", loaded.displayName)
+                                put("peerAge", loaded.age)
+                                put("peerInitials", loaded.initials)
+                                put("peerGradientIndex", loaded.gradientIndex)
                             }
+                            savedChatsPrefs.edit().putString(roomId, obj.toString()).apply()
                         }
+                        true
+                    } else false
+                }
+                profRef.get(com.google.firebase.firestore.Source.CACHE)
+                    .addOnSuccessListener { cacheSnap ->
+                        if (!applyProfileSnap(cacheSnap)) {
+                            profRef.get(com.google.firebase.firestore.Source.DEFAULT)
+                                .addOnSuccessListener { applyProfileSnap(it) }
+                        }
+                    }
+                    .addOnFailureListener {
+                        profRef.get(com.google.firebase.firestore.Source.DEFAULT)
+                            .addOnSuccessListener { applyProfileSnap(it) }
                     }
             }
         }
@@ -197,7 +283,10 @@ fun ChatsScreen(
     val visibleRooms = mergedRooms.mapNotNull { (room, cachedProfile) ->
         val peerUid = room.participants.firstOrNull { it != currentUserId } ?: return@mapNotNull null
         if (peerUid in hiddenUserIds) return@mapNotNull null
-        val deletedAt = deletedChatTimestamps[room.id] ?: 0L
+        val deletedAt = maxOf(
+            deletedChatTimestamps[room.id] ?: 0L,
+            deletedChatsFromServer[room.id] ?: 0L
+        )
         val lastUpdatedMs = room.lastUpdated?.toDate()?.time ?: 0L
         if (deletedAt > 0L && room.lastUpdated != null && lastUpdatedMs <= deletedAt) return@mapNotNull null
         room to (profilesByUid[peerUid] ?: fetchedProfiles[peerUid] ?: cachedProfile)
@@ -248,24 +337,31 @@ fun ChatsScreen(
                     modifier = Modifier.padding(bottom = 2.dp)
                 )
             }
-            items(visibleRooms, key = { it.first.id }) { (room, peerProfile) ->
+            items(
+                items = visibleRooms,
+                key = { it.first.id },
+                contentType = { "chat_room" }
+            ) { (room, peerProfile) ->
                 val peerUid = room.participants.first { it != currentUserId }
                 val roomSavedName = room.participantNames[peerUid]?.takeIf { it.isNotBlank() }
-                val peerName = peerProfile?.let {
-                    if (it.displayName.isNotBlank()) "${it.displayName}, ${it.age}"
-                    else roomSavedName ?: it.userIdTag.ifBlank { com.neel.UpQueer.data.generateUserTag(peerUid) }
-                } ?: roomSavedName ?: com.neel.UpQueer.data.generateUserTag(peerUid)
+                val profileName = peerProfile?.displayName?.takeIf { it.isNotBlank() }
+                val peerName = when {
+                    !profileName.isNullOrBlank() -> if (peerProfile.age > 0) "${profileName}, ${peerProfile.age}" else profileName
+                    !roomSavedName.isNullOrBlank() -> roomSavedName
+                    else -> "Member"
+                }
                 val distanceText = peerProfile?.let {
                     formatDistance(computeDistanceMeters(myLocation, it.latitude, it.longitude), unitSystem)
                 } ?: "Nearby"
+                val rawLastMsg = decryptedLastMessages[room.id] ?: room.lastMessage
                 val formattedLastMsg = when {
-                    room.lastMessage.startsWith("CALL_") -> "📹 Video Call"
-                    room.lastMessage == "🔒 Photo" -> "📷 Photo"
-                    room.lastMessage == "🔒 Location" -> "📍 Location"
-                    room.lastMessage == "🔒 Encrypted message" -> "💬 Message"
-                    room.lastMessage.startsWith("ALBUM_VIEW_REQ|") -> "🔑 Album Request"
-                    room.lastMessage.startsWith("ALBUM_VIEW_ALLOW|") -> "🔓 Album Unlocked"
-                    else -> room.lastMessage.ifBlank { "💬 Message" }
+                    rawLastMsg.startsWith("CALL_") -> "📹 Video Call"
+                    rawLastMsg == "🔒 Photo" -> "📷 Photo"
+                    rawLastMsg == "🔒 Location" -> "📍 Location"
+                    rawLastMsg == "🔒 Encrypted message" -> "💬 Message"
+                    rawLastMsg.startsWith("ALBUM_VIEW_REQ|") -> "🔑 Album Request"
+                    rawLastMsg.startsWith("ALBUM_VIEW_ALLOW|") -> "🔓 Album Unlocked"
+                    else -> rawLastMsg.ifBlank { "💬 Message" }
                 }
                 val preview = if (room.lastSenderUid == currentUserId) {
                     "You: $formattedLastMsg"
@@ -344,7 +440,7 @@ fun ChatsScreen(
                                         modifier = Modifier
                                             .size(10.dp)
                                             .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary)
+                                            .background(com.neel.UpQueer.ui.theme.UnreadBadgeBrightRed)
                                     )
                                 }
                             }
@@ -372,6 +468,7 @@ fun ChatsScreen(
                         savedRoomsMap = savedRoomsMap - roomId
                         context.getSharedPreferences("queerup_chat_cache_${currentUserId}_$peerUid", android.content.Context.MODE_PRIVATE)
                             .edit().clear().apply()
+                        onChatDeleted(roomId, peerUid, now)
                         chatToDelete = null
                     }
                 ) {

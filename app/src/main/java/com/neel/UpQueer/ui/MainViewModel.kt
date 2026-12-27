@@ -10,6 +10,7 @@ import com.neel.UpQueer.data.DiscoveryProfile
 import com.neel.UpQueer.data.DistanceFilter
 import com.neel.UpQueer.data.InAppNotification
 import com.neel.UpQueer.data.LocationCoords
+import com.neel.UpQueer.data.NearbyProfileStub
 import com.neel.UpQueer.data.QueerUpRepository
 import com.neel.UpQueer.data.ReportReason
 import com.neel.UpQueer.data.SecretPhoto
@@ -20,7 +21,10 @@ import com.neel.UpQueer.data.UnitSystem
 import com.neel.UpQueer.data.UserAccountSettings
 import com.neel.UpQueer.data.UserReport
 import com.neel.UpQueer.data.computeDistanceMeters
+import com.neel.UpQueer.data.computeDistanceMetersOrNull
 import com.neel.UpQueer.data.getChatRoomId
+import com.neel.UpQueer.data.isProfileEligibleForNearby
+import com.neel.UpQueer.data.nearbyStubComparator
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -51,18 +55,58 @@ class QueerUpViewModel(
         repository.observeMyProfile(currentUserId)
             .toUiStateFlow("observeMyProfile")
 
-    private val _nearbyRefreshTrigger = MutableStateFlow(0L)
     private val _isRefreshingNearby = MutableStateFlow(false)
     val isRefreshingNearby: StateFlow<Boolean> = _isRefreshingNearby.asStateFlow()
 
+    private val _nearbyStubsState = MutableStateFlow<UiState<List<NearbyProfileStub>>>(UiState.Loading)
+    private val _nearbyRefreshTimestampMs = MutableStateFlow(System.currentTimeMillis())
+    private val _hydratedProfilesMap = MutableStateFlow<Map<String, DiscoveryProfile>>(emptyMap())
+
+    private val _nearbyTargetCount = MutableStateFlow(NEARBY_PAGE_SIZE)
+    private val _isLoadingMoreNearby = MutableStateFlow(false)
+    val isLoadingMoreNearby: StateFlow<Boolean> = _isLoadingMoreNearby.asStateFlow()
+
+    private val _nearbyLoadMoreError = MutableStateFlow<String?>(null)
+    val nearbyLoadMoreError: StateFlow<String?> = _nearbyLoadMoreError.asStateFlow()
+
+    val blockedByMeState: StateFlow<Set<String>> =
+        repository.observeBlockedByUsers(currentUserId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptySet())
+
+    val myBlockDocsState: StateFlow<Set<String>> =
+        repository.observeMyBlockedUserIds(currentUserId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptySet())
+
     val allProfilesState: StateFlow<UiState<List<DiscoveryProfile>>> =
-        _nearbyRefreshTrigger.flatMapLatest {
-            repository.observeDiscoverableProfiles()
-        }.toUiStateFlow("observeDiscoverableProfiles")
+        combine(_nearbyStubsState, _hydratedProfilesMap) { stubsState, hydrated ->
+            when (stubsState) {
+                is UiState.Loading -> UiState.Loading
+                is UiState.Error -> if (hydrated.isNotEmpty()) {
+                    UiState.Success(hydrated.values.toList())
+                } else {
+                    UiState.Error(stubsState.message)
+                }
+                is UiState.Success -> UiState.Success(hydrated.values.toList())
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
 
     val userSettingsState: StateFlow<UiState<UserAccountSettings?>> =
         repository.observeUserSettings(currentUserId)
             .toUiStateFlow("observeUserSettings")
+
+    private val _optimisticBlockedIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _optimisticUnblockedIds = MutableStateFlow<Set<String>>(emptySet())
+
+    val allBlockedByMeIds: StateFlow<Set<String>> =
+        combine(
+            userSettingsState,
+            myBlockDocsState,
+            _optimisticBlockedIds,
+            _optimisticUnblockedIds
+        ) { settingsState, blockDocs, optBlocked, optUnblocked ->
+            val hidden = (settingsState as? UiState.Success)?.data?.hiddenUserIds?.toSet() ?: emptySet()
+            ((hidden + blockDocs + optBlocked) - optUnblocked)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptySet())
 
     val bwUnlockedUntilMs: StateFlow<Long> =
         repository.observeBwUnlockedUntilMs()
@@ -74,11 +118,11 @@ class QueerUpViewModel(
 
     val incomingTapsState: StateFlow<UiState<List<TapRecord>>> =
         repository.observeIncomingTaps(currentUserId)
-            .toUiStateFlow("observeIncomingTaps")
+            .toUiStateFlow("observeIncomingTaps", started = SharingStarted.Eagerly)
 
     val chatRoomsState: StateFlow<UiState<List<ChatRoom>>> =
         repository.observeChatRooms(currentUserId)
-            .toUiStateFlow("observeChatRooms")
+            .toUiStateFlow("observeChatRooms", started = SharingStarted.Eagerly)
 
     val secretPhotosState: StateFlow<UiState<List<SecretPhoto>>> =
         repository.observeSecretPhotos(currentUserId)
@@ -146,6 +190,12 @@ class QueerUpViewModel(
 
     private val _distanceFilter = MutableStateFlow(DistanceFilter.ALL)
     val distanceFilter: StateFlow<DistanceFilter> = _distanceFilter.asStateFlow()
+
+    private val _roleFilter = MutableStateFlow("All")
+    val roleFilter: StateFlow<String> = _roleFilter.asStateFlow()
+
+    private val _statusFilter = MutableStateFlow("All")
+    val statusFilter: StateFlow<String> = _statusFilter.asStateFlow()
 
     private val _myLocation = MutableStateFlow<LocationCoords?>(null)
     val myLocation: StateFlow<LocationCoords?> = _myLocation.asStateFlow()
@@ -225,8 +275,244 @@ class QueerUpViewModel(
     private var knownIncomingTapIds: Set<String>? = null
     private var knownChatUpdates: Map<String, Pair<Long, String>>? = null
     private var knownAdminReportIds: Set<String>? = null
+    private val inFlightProfileUids = mutableSetOf<String>()
+    private val missingProfileUids = mutableSetOf<String>()
+
+    // --- Derived Filtered Nearby Profiles ---
+
+    data class NearbyItem(
+        val profile: DiscoveryProfile,
+        val distanceMeters: Int,
+        val tapped: Boolean
+    )
+
+    private val sortedMatchingStubs: StateFlow<UiState<List<NearbyProfileStub>>> = combine(
+        _nearbyStubsState,
+        allBlockedByMeIds,
+        blockedByMeState,
+        _searchQuery,
+        _onlineOnly,
+        _ageFilter,
+        _distanceFilter,
+        _roleFilter,
+        _statusFilter,
+        _myLocation,
+        _nearbyRefreshTimestampMs
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val stubsState = values[0] as UiState<List<NearbyProfileStub>>
+        @Suppress("UNCHECKED_CAST")
+        val blockedByMe = values[1] as Set<String>
+        @Suppress("UNCHECKED_CAST")
+        val blockedMe = values[2] as Set<String>
+        val query = (values[3] as String).trim().lowercase()
+        val onlyOnline = values[4] as Boolean
+        val ageF = values[5] as AgeFilter
+        val distF = values[6] as DistanceFilter
+        val roleF = values[7] as String
+        val statusF = values[8] as String
+        val loc = values[9] as LocationCoords?
+        val refreshNowMs = values[10] as Long
+
+        when (stubsState) {
+            is UiState.Loading -> UiState.Loading
+            is UiState.Error -> UiState.Error(stubsState.message)
+            is UiState.Success -> {
+                val sorted = stubsState.data
+                    .asSequence()
+                    .filter { stub ->
+                        isProfileEligibleForNearby(
+                            stub = stub,
+                            currentUserId = currentUserId,
+                            blockedByMe = blockedByMe,
+                            blockedMe = blockedMe,
+                            nowMs = refreshNowMs
+                        )
+                    }
+                    .filter { stub ->
+                        val matchesOnline = !onlyOnline || stub.online
+                        val normalizedQuery = query.removePrefix("@").trim()
+                        val matchesQuery = query.isEmpty() ||
+                            stub.displayName.lowercase().contains(query) ||
+                            stub.userIdTag.lowercase().contains(query) ||
+                            (normalizedQuery.isNotEmpty() && (
+                                stub.userIdTag.removePrefix("@").lowercase().contains(normalizedQuery) ||
+                                    stub.userId.lowercase().contains(normalizedQuery) ||
+                                    stub.displayName.lowercase().contains(normalizedQuery)
+                                )) ||
+                            stub.lookingFor.lowercase().contains(query) ||
+                            stub.playRole.lowercase().contains(query)
+                        val age = stub.age.toInt()
+                        val matchesAge = when (ageF) {
+                            AgeFilter.ALL -> true
+                            AgeFilter.RANGE_18_25 -> age in 18..25
+                            AgeFilter.RANGE_26_30 -> age in 26..30
+                            AgeFilter.RANGE_31_PLUS -> age >= 31
+                        }
+                        val role = stub.playRole.trim()
+                        val matchesRole = when (roleF) {
+                            "All" -> true
+                            "Top" -> role.equals("Top", ignoreCase = true) || role.equals("Vers Top", ignoreCase = true)
+                            "Bottom" -> role.equals("Bottom", ignoreCase = true) || role.equals("Vers Bottom", ignoreCase = true)
+                            "Vers" -> role.contains("Vers", ignoreCase = true)
+                            else -> true
+                        }
+                        val matchesStatus = when (statusF) {
+                            "Online" -> stub.online
+                            "Offline" -> !stub.online
+                            else -> true
+                        }
+                        // Worldwide discovery: no distance limit applied anywhere
+                        matchesOnline && matchesQuery && matchesAge && matchesRole && matchesStatus
+                    }
+                    .sortedWith(nearbyStubComparator(loc, refreshNowMs))
+                    .toList()
+
+                UiState.Success(sorted)
+            }
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading
+    )
+
+    val hasMoreNearbyProfiles: StateFlow<Boolean> = combine(
+        sortedMatchingStubs,
+        _nearbyTargetCount
+    ) { stubsState, targetCount ->
+        stubsState is UiState.Success && targetCount < stubsState.data.size
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = false
+    )
+
+    val filteredNearbyProfiles: StateFlow<UiState<List<NearbyItem>>> = combine(
+        sortedMatchingStubs,
+        _hydratedProfilesMap,
+        _nearbyTargetCount,
+        sentTapsState,
+        _myLocation
+    ) { stubsState, hydratedMap, targetCount, tapsState, loc ->
+        when (stubsState) {
+            is UiState.Loading -> UiState.Loading
+            is UiState.Error -> UiState.Error(stubsState.message)
+            is UiState.Success -> {
+                val tappedUids = (tapsState as? UiState.Success)?.data
+                    ?.filter { !it.fromName.endsWith("|VIEW") }
+                    ?.map { it.toUid }
+                    ?.toSet() ?: emptySet()
+
+                val windowStubs = stubsState.data.take(targetCount)
+                val items = windowStubs.mapNotNull { stub ->
+                    val profile = hydratedMap[stub.userId] ?: return@mapNotNull null
+                    val dist = computeDistanceMeters(loc, profile.latitude, profile.longitude)
+                    NearbyItem(
+                        profile = profile,
+                        distanceMeters = dist,
+                        tapped = profile.userId in tappedUids
+                    )
+                }.distinctBy { it.profile.userId }
+
+                if (windowStubs.isNotEmpty() && items.isEmpty() && _nearbyLoadMoreError.value == null) {
+                    val hasPending = windowStubs.any { it.userId in inFlightProfileUids }
+                    if (hydratedMap.isEmpty() || hasPending) UiState.Loading else UiState.Success(items)
+                } else {
+                    UiState.Success(items)
+                }
+            }
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading
+    )
 
     init {
+        // Silently record IP + safe device metadata in restricted security_logs (non-blocking)
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            repository.recordSecurityAuditLog()
+        }
+
+        // Cache-first startup: display last known Nearby profiles immediately, then silently refresh from server
+        viewModelScope.launch {
+            repository.fetchDiscoverableProfileStubs(source = com.google.firebase.firestore.Source.CACHE)
+                .onSuccess { cachedStubs ->
+                    if (cachedStubs.isNotEmpty() && _nearbyStubsState.value is UiState.Loading) {
+                        _nearbyRefreshTimestampMs.value = System.currentTimeMillis()
+                        _nearbyStubsState.value = UiState.Success(cachedStubs)
+                    }
+                }
+            fetchNearbyStubs(isManualRefresh = false, resetTargetCount = true)
+        }
+
+        // Hydrate only the currently requested page window (20 items at a time)
+        viewModelScope.launch {
+            combine(sortedMatchingStubs, _nearbyTargetCount) { stubsState, targetCount ->
+                stubsState to targetCount
+            }.collect { (stubsState, targetCount) ->
+                if (stubsState is UiState.Success) {
+                    val window = stubsState.data.take(targetCount)
+                    val toFetch = window.map { it.userId }
+                        .filter { it !in _hydratedProfilesMap.value && it !in inFlightProfileUids && it !in missingProfileUids }
+                    if (toFetch.isNotEmpty()) {
+                        inFlightProfileUids.addAll(toFetch)
+                        try {
+                            val res = repository.fetchProfilesByIds(toFetch)
+                            res.onSuccess { fetched ->
+                                if (fetched.isNotEmpty()) {
+                                    _hydratedProfilesMap.value = _hydratedProfilesMap.value + fetched
+                                }
+                                toFetch.forEach { uid ->
+                                    if (uid !in fetched) missingProfileUids.add(uid)
+                                }
+                                _nearbyLoadMoreError.value = null
+                            }.onFailure { err ->
+                                _nearbyLoadMoreError.value = err.localizedMessage ?: "Failed to load more profiles"
+                            }
+                        } finally {
+                            inFlightProfileUids.removeAll(toFetch.toSet())
+                        }
+                    }
+                    _isLoadingMoreNearby.value = false
+                }
+            }
+        }
+
+        // Ensure profiles referenced in Taps or Blocked list are hydrated on demand
+        viewModelScope.launch {
+            combine(sentTapsState, incomingTapsState, allBlockedByMeIds) { sent, incoming, blockedIds ->
+                val uids = mutableSetOf<String>()
+                (sent as? UiState.Success)?.data?.forEach { uids.add(it.toUid) }
+                (incoming as? UiState.Success)?.data?.forEach { uids.add(it.fromUid) }
+                uids.addAll(blockedIds)
+                uids.filter {
+                    it.isNotBlank() &&
+                        it != currentUserId &&
+                        it !in _hydratedProfilesMap.value &&
+                        it !in inFlightProfileUids &&
+                        it !in missingProfileUids
+                }
+            }.collect { missing ->
+                if (missing.isNotEmpty()) {
+                    inFlightProfileUids.addAll(missing)
+                    try {
+                        repository.fetchProfilesByIds(missing).onSuccess { fetched ->
+                            if (fetched.isNotEmpty()) {
+                                _hydratedProfilesMap.value = _hydratedProfilesMap.value + fetched
+                            }
+                            missing.forEach { uid ->
+                                if (uid !in fetched) missingProfileUids.add(uid)
+                            }
+                        }
+                    } finally {
+                        inFlightProfileUids.removeAll(missing.toSet())
+                    }
+                }
+            }
+        }
+
         // Real-time admin alert when a new user report arrives
         viewModelScope.launch {
             adminReportsState.collect { state ->
@@ -244,9 +530,11 @@ class QueerUpViewModel(
                         if (addedPending != null) {
                             val reportedName = (addedPending.reportedProfileSnapshot["displayName"] as? String)
                                 ?.ifBlank { "Member" } ?: "Member"
-                            showNotification(
-                                "New Report Received",
-                                "$reportedName reported: ${addedPending.reportReason}"
+                            dispatchNotification(
+                                title = "New Report Received",
+                                body = "$reportedName reported: ${addedPending.reportReason}",
+                                category = com.neel.UpQueer.notifications.NotificationCategory.ADMIN_REPORT,
+                                openRoute = "admin_reports"
                             )
                         }
                     }
@@ -270,9 +558,19 @@ class QueerUpViewModel(
                                 val viewerProfile = (allProfilesState.value as? UiState.Success)
                                     ?.data?.firstOrNull { it.userId == tap.fromUid }
                                 val viewerId = viewerProfile?.userIdTag?.takeIf { it.isNotBlank() } ?: tap.fromUid.take(8)
-                                showNotification("Profile Viewed", "You viewed by $viewerName ($viewerId)")
+                                dispatchNotification(
+                                    title = "Profile Viewed",
+                                    body = "You viewed by $viewerName ($viewerId)",
+                                    category = com.neel.UpQueer.notifications.NotificationCategory.PROFILE_VIEW,
+                                    openRoute = "taps"
+                                )
                             } else {
-                                showNotification("New Tap Received", "${tap.fromName} sent you a Tap ♥")
+                                dispatchNotification(
+                                    title = "New Tap Received",
+                                    body = "${tap.fromName} sent you a Tap ♥",
+                                    category = com.neel.UpQueer.notifications.NotificationCategory.TAP,
+                                    openRoute = "taps"
+                                )
                             }
                         }
                     }
@@ -280,7 +578,7 @@ class QueerUpViewModel(
             }
         }
 
-        // Real-time incoming message toast alerts
+        // Real-time incoming message toast & heads-up notifications
         viewModelScope.launch {
             chatRoomsState.collect { state ->
                 if (state is UiState.Success) {
@@ -294,7 +592,8 @@ class QueerUpViewModel(
                         val updatedRoom = state.data.firstOrNull { room ->
                             val prevEntry = prev[room.id]
                             val newMs = room.lastUpdated?.toDate()?.time ?: 0L
-                            room.lastSenderUid != currentUserId && (
+                            room.lastSenderUid.isNotBlank() &&
+                                room.lastSenderUid != currentUserId && (
                                 prevEntry == null ||
                                     newMs > prevEntry.first ||
                                     (newMs == prevEntry.first && room.lastMessage != prevEntry.second)
@@ -307,6 +606,8 @@ class QueerUpViewModel(
                             }
                             val peerUid = updatedRoom.participants.firstOrNull { it != currentUserId }
                             val roomTs = updatedRoom.lastUpdated?.toDate()?.time ?: 0L
+                            val roomSig = "$roomTs|${updatedRoom.lastMessage}|${updatedRoom.lastSenderUid}"
+                            val savedSig = repository.getReadRoomSignature(currentUserId, updatedRoom.id)
                             val lastReadTs = if (peerUid != null) {
                                 repository.getReadChatTimestamp(currentUserId, peerUid)
                             } else 0L
@@ -314,19 +615,33 @@ class QueerUpViewModel(
                             if (
                                 peerUid != null &&
                                 _activeChatPeerId.value != peerUid &&
+                                savedSig != roomSig &&
                                 roomTs > lastReadTs &&
                                 roomTs > lastNotifiedTs
                             ) {
                                 val peerName = (allProfilesState.value as? UiState.Success)
-                                    ?.data?.firstOrNull { it.userId == peerUid }?.displayName ?: "Member"
+                                    ?.data?.firstOrNull { it.userId == peerUid }?.displayName
+                                    ?: updatedRoom.participantNames[peerUid]?.takeIf { it.isNotBlank() }
+                                    ?: "Member"
+                                val isCall = updatedRoom.lastMessage.startsWith("CALL_INVITE|")
                                 val body = when {
-                                    updatedRoom.lastMessage.startsWith("CALL_INVITE|") -> "📹 Incoming Video Call"
+                                    isCall -> "Incoming Video Call"
                                     updatedRoom.lastMessage.startsWith("CALL_") -> null
                                     else -> updatedRoom.lastMessage
                                 }
                                 if (body != null) {
                                     repository.saveNotifiedChatTimestamp(currentUserId, updatedRoom.id, roomTs)
-                                    showNotification("Message from $peerName", body)
+                                    dispatchNotification(
+                                        title = if (isCall) "Video Call from $peerName" else "Message from $peerName",
+                                        body = body,
+                                        category = if (isCall) {
+                                            com.neel.UpQueer.notifications.NotificationCategory.CALL
+                                        } else {
+                                            com.neel.UpQueer.notifications.NotificationCategory.MESSAGE
+                                        },
+                                        openRoute = "chat/$peerUid",
+                                        peerUid = peerUid
+                                    )
                                 }
                             }
                         }
@@ -336,124 +651,72 @@ class QueerUpViewModel(
         }
     }
 
-    // --- Derived Filtered Nearby Profiles ---
-
-    data class NearbyItem(
-        val profile: DiscoveryProfile,
-        val distanceMeters: Int,
-        val tapped: Boolean
-    )
-
-    val filteredNearbyProfiles: StateFlow<UiState<List<NearbyItem>>> = combine(
-        allProfilesState,
-        userSettingsState,
-        sentTapsState,
-        _searchQuery,
-        _onlineOnly,
-        _ageFilter,
-        _distanceFilter,
-        _myLocation
-    ) { values ->
-        @Suppress("UNCHECKED_CAST")
-        val profilesState = values[0] as UiState<List<DiscoveryProfile>>
-        @Suppress("UNCHECKED_CAST")
-        val settingsState = values[1] as UiState<UserAccountSettings?>
-        @Suppress("UNCHECKED_CAST")
-        val tapsState = values[2] as UiState<List<TapRecord>>
-        val query = (values[3] as String).trim().lowercase()
-        val onlyOnline = values[4] as Boolean
-        val ageF = values[5] as AgeFilter
-        val distF = values[6] as DistanceFilter
-        val loc = values[7] as LocationCoords?
-
-        when (profilesState) {
-            is UiState.Loading -> UiState.Loading
-            is UiState.Error -> UiState.Error(profilesState.message)
-            is UiState.Success -> {
-                val hiddenIds = (settingsState as? UiState.Success)?.data?.hiddenUserIds?.toSet() ?: emptySet()
-                val tappedUids = (tapsState as? UiState.Success)?.data
-                    ?.filter { !it.fromName.endsWith("|VIEW") }
-                    ?.map { it.toUid }
-                    ?.toSet() ?: emptySet()
-
-                val nowMs = System.currentTimeMillis()
-                val twelveHoursMs = 12L * 60L * 60L * 1000L
-
-                val filtered = profilesState.data
-                    .filter { p ->
-                        val lastSeenMs = p.updatedAt?.toDate()?.time
-                            ?: p.createdAt?.toDate()?.time
-                            ?: 0L
-                        val isWithin12Hours = p.online || (lastSeenMs > 0L && (nowMs - lastSeenMs) <= twelveHoursMs)
-                        p.userId != currentUserId &&
-                            p.userId !in hiddenIds &&
-                            p.moderationStatus !in listOf("suspended", "banned") &&
-                            isWithin12Hours
-                    }
-                    .map { profile ->
-                        val dist = computeDistanceMeters(loc, profile.latitude, profile.longitude)
-                        NearbyItem(
-                            profile = profile,
-                            distanceMeters = dist,
-                            tapped = profile.userId in tappedUids
-                        )
-                    }
-                    .filter { item ->
-                        val p = item.profile
-                        val matchesOnline = !onlyOnline || p.online
-                        val matchesQuery = query.isEmpty() ||
-                            p.displayName.lowercase().contains(query) ||
-                            p.userIdTag.lowercase().contains(query) ||
-                            p.lookingFor.lowercase().contains(query)
-                        val age = p.age.toInt()
-                        val matchesAge = when (ageF) {
-                            AgeFilter.ALL -> true
-                            AgeFilter.RANGE_18_25 -> age in 18..25
-                            AgeFilter.RANGE_26_30 -> age in 26..30
-                            AgeFilter.RANGE_31_PLUS -> age >= 31
-                        }
-                        val maxM = distF.maxMeters
-                        val matchesDist = maxM == null || item.distanceMeters <= maxM
-                        matchesOnline && matchesQuery && matchesAge && matchesDist
-                    }
-                    .sortedWith(
-                        compareBy<NearbyItem> { item ->
-                            val p = item.profile
-                            if (loc != null && p.latitude != null && p.longitude != null) {
-                                item.distanceMeters
-                            } else {
-                                Int.MAX_VALUE
-                            }
-                        }
-                            .thenByDescending { it.profile.online }
-                            .thenByDescending { it.profile.updatedAt?.toDate()?.time ?: 0L }
-                    )
-
-                UiState.Success(filtered)
-            }
+    private fun dispatchNotification(
+        title: String,
+        body: String,
+        category: com.neel.UpQueer.notifications.NotificationCategory,
+        openRoute: String? = null,
+        peerUid: String? = null
+    ) {
+        val prefs = repository.getNotificationPreferences(currentUserId)
+        if (!com.neel.UpQueer.notifications.NotificationHelper.isCategoryAllowed(prefs, category)) {
+            return
         }
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-        initialValue = UiState.Loading
-    )
+        val displayBody = if (
+            category == com.neel.UpQueer.notifications.NotificationCategory.MESSAGE &&
+            !prefs.showPreviewText
+        ) {
+            "New message received"
+        } else {
+            body
+        }
+        if (prefs.popupEnabled) {
+            showNotification(title, displayBody)
+        }
+        if (!com.neel.UpQueer.notifications.NotificationHelper.isAppInForeground ||
+            category == com.neel.UpQueer.notifications.NotificationCategory.CALL
+        ) {
+            repository.emitSystemNotification(
+                uid = currentUserId,
+                title = title,
+                body = displayBody,
+                category = category,
+                openRoute = openRoute,
+                peerUid = peerUid
+            )
+        }
+    }
 
     // --- UI Actions ---
 
     fun setSearchQuery(q: String) {
         _searchQuery.value = q
+        _nearbyTargetCount.value = NEARBY_PAGE_SIZE
     }
 
     fun toggleOnlineOnly() {
         _onlineOnly.value = !_onlineOnly.value
+        _nearbyTargetCount.value = NEARBY_PAGE_SIZE
     }
 
     fun setAgeFilter(filter: AgeFilter) {
         _ageFilter.value = filter
+        _nearbyTargetCount.value = NEARBY_PAGE_SIZE
     }
 
     fun setDistanceFilter(filter: DistanceFilter) {
         _distanceFilter.value = filter
+        _nearbyTargetCount.value = NEARBY_PAGE_SIZE
+    }
+
+    fun setRoleFilter(role: String) {
+        _roleFilter.value = role
+        _nearbyTargetCount.value = NEARBY_PAGE_SIZE
+    }
+
+    fun setStatusFilter(status: String) {
+        _statusFilter.value = status
+        _nearbyTargetCount.value = NEARBY_PAGE_SIZE
     }
 
     fun resetFilters() {
@@ -461,21 +724,84 @@ class QueerUpViewModel(
         _onlineOnly.value = false
         _ageFilter.value = AgeFilter.ALL
         _distanceFilter.value = DistanceFilter.ALL
+        _roleFilter.value = "All"
+        _statusFilter.value = "All"
+        _nearbyTargetCount.value = NEARBY_PAGE_SIZE
     }
 
-    fun refreshNearby() {
+    fun loadNextNearbyPage() {
+        val stubs = (sortedMatchingStubs.value as? UiState.Success)?.data ?: return
+        if (_isLoadingMoreNearby.value) return
+        if (_nearbyTargetCount.value >= stubs.size && _nearbyLoadMoreError.value == null) return
+        _isLoadingMoreNearby.value = true
+        _nearbyLoadMoreError.value = null
+        if (_nearbyTargetCount.value < stubs.size) {
+            _nearbyTargetCount.value = (_nearbyTargetCount.value + NEARBY_PAGE_SIZE).coerceAtMost(stubs.size)
+        } else {
+            _isLoadingMoreNearby.value = false
+        }
+    }
+
+    fun refreshNearby(isAutoRefresh: Boolean = false) {
+        fetchNearbyStubs(isManualRefresh = !isAutoRefresh, resetTargetCount = false)
+    }
+
+    private fun fetchNearbyStubs(isManualRefresh: Boolean, resetTargetCount: Boolean) {
         if (_isRefreshingNearby.value) return
-        _isRefreshingNearby.value = true
-        _nearbyRefreshTrigger.value = System.currentTimeMillis()
+        if (isManualRefresh) {
+            _isRefreshingNearby.value = true
+        }
         viewModelScope.launch {
-            delay(700L)
-            _isRefreshingNearby.value = false
+            try {
+                if (isManualRefresh) {
+                    missingProfileUids.clear()
+                }
+                val res = repository.fetchDiscoverableProfileStubs()
+                res.onSuccess { stubs ->
+                    val now = System.currentTimeMillis()
+                    _nearbyRefreshTimestampMs.value = now
+                    _nearbyStubsState.value = UiState.Success(stubs)
+                    if (resetTargetCount) {
+                        _nearbyTargetCount.value = NEARBY_PAGE_SIZE
+                    }
+                    // Refresh only already-hydrated visible profiles; missing ones are fetched once by the collector
+                    val alreadyHydratedVisible = stubs.take(_nearbyTargetCount.value)
+                        .map { it.userId }
+                        .filter { it in _hydratedProfilesMap.value && it !in inFlightProfileUids }
+                    if (alreadyHydratedVisible.isNotEmpty()) {
+                        inFlightProfileUids.addAll(alreadyHydratedVisible)
+                        try {
+                            repository.fetchProfilesByIds(alreadyHydratedVisible).onSuccess { refreshed ->
+                                if (refreshed.isNotEmpty()) {
+                                    _hydratedProfilesMap.value = _hydratedProfilesMap.value + refreshed
+                                }
+                            }
+                        } finally {
+                            inFlightProfileUids.removeAll(alreadyHydratedVisible.toSet())
+                        }
+                    }
+                }.onFailure { err ->
+                    if (_nearbyStubsState.value is UiState.Loading) {
+                        _nearbyStubsState.value = UiState.Error(err.localizedMessage ?: "Failed to load nearby profiles")
+                    }
+                }
+            } finally {
+                _isRefreshingNearby.value = false
+            }
         }
     }
 
     fun selectProfile(userId: String?) {
         _selectedProfileId.value = userId
         if (!userId.isNullOrBlank() && userId != currentUserId) {
+            if (userId !in _hydratedProfilesMap.value) {
+                viewModelScope.launch {
+                    val fetched = repository.fetchProfileById(userId)
+                    if (fetched != null) {
+                        _hydratedProfilesMap.value = _hydratedProfilesMap.value + (userId to fetched)
+                    }
+                }
+            }
             val myName = (myProfileState.value as? UiState.Success)?.data?.displayName ?: "Member"
             viewModelScope.launch {
                 repository.recordProfileView(userId, myName)
@@ -493,6 +819,32 @@ class QueerUpViewModel(
 
     fun clearError() {
         _actionError.value = null
+    }
+
+    fun syncFcmToken(token: String) {
+        viewModelScope.launch {
+            repository.saveFcmToken(currentUserId, token)
+        }
+    }
+
+    fun syncReadChatState(roomId: String, peerUid: String, readTs: Long, roomSig: String?) {
+        repository.syncReadChatState(currentUserId, roomId, peerUid, readTs, roomSig)
+    }
+
+    fun syncTapsSeenState(seenTapIds: Set<String>, lastSeenAt: Long) {
+        repository.syncTapsSeenState(currentUserId, seenTapIds, lastSeenAt)
+    }
+
+    fun deleteChatPermanently(roomId: String, peerUid: String, deletedTs: Long) {
+        viewModelScope.launch {
+            repository.deleteChatPermanently(roomId, peerUid, deletedTs)
+                .onSuccess {
+                    showNotification("Chat Deleted", "Chat history permanently deleted.")
+                }
+                .onFailure { err ->
+                    _actionError.value = err.localizedMessage ?: "Failed to delete chat history from server."
+                }
+        }
     }
 
     fun showNotification(title: String, body: String) {
@@ -596,10 +948,13 @@ class QueerUpViewModel(
         if (targetUid.isBlank() || targetUid == currentUserId) return
         val existingHidden = (userSettingsState.value as? UiState.Success)?.data?.hiddenUserIds ?: emptyList()
         val updated = (existingHidden + targetUid).distinct()
+        _optimisticUnblockedIds.value = _optimisticUnblockedIds.value - targetUid
+        _optimisticBlockedIds.value = _optimisticBlockedIds.value + targetUid
         viewModelScope.launch {
             repository.blockUser(targetUid, updated).onSuccess {
                 showNotification("User Blocked", "User has been added to your block list.")
             }.onFailure {
+                _optimisticBlockedIds.value = _optimisticBlockedIds.value - targetUid
                 _actionError.value = it.localizedMessage ?: "Failed to block user."
             }
         }
@@ -612,13 +967,26 @@ class QueerUpViewModel(
     }
 
     fun unblockProfile(targetUid: String) {
+        if (targetUid.isBlank() || targetUid == currentUserId) return
         val existingHidden = (userSettingsState.value as? UiState.Success)?.data?.hiddenUserIds ?: emptyList()
-        if (targetUid !in existingHidden) return
         val updated = existingHidden.filterNot { it == targetUid }
+        _optimisticBlockedIds.value = _optimisticBlockedIds.value - targetUid
+        _optimisticUnblockedIds.value = _optimisticUnblockedIds.value + targetUid
         viewModelScope.launch {
             repository.unblockUser(targetUid, updated).onSuccess {
+                missingProfileUids.remove(targetUid)
+                // Hydrate fresh profile immediately so the unblocked user shows up in Nearby & Search right away
+                try {
+                    val fresh = repository.fetchProfileById(targetUid, forceServer = true)
+                    if (fresh != null) {
+                        _hydratedProfilesMap.value = _hydratedProfilesMap.value + (targetUid to fresh)
+                    }
+                } catch (_: Exception) {}
+                _nearbyRefreshTimestampMs.value = System.currentTimeMillis()
+                fetchNearbyStubs(isManualRefresh = false, resetTargetCount = false)
                 showNotification("User Unblocked", "User has been removed from your block list.")
             }.onFailure {
+                _optimisticUnblockedIds.value = _optimisticUnblockedIds.value - targetUid
                 _actionError.value = it.localizedMessage ?: "Failed to unblock user."
             }
         }
@@ -944,6 +1312,35 @@ class QueerUpViewModel(
         }
     }
 
+    fun scheduleAccountDeletion(onScheduled: (String) -> Unit) {
+        if (_isDeletingAccount.value) return
+        _isDeletingAccount.value = true
+        viewModelScope.launch {
+            repository.scheduleAccountDeletion()
+                .onSuccess { scheduledMs ->
+                    _isDeletingAccount.value = false
+                    val fmt = java.text.SimpleDateFormat("dd MMM yyyy", java.util.Locale.getDefault())
+                    onScheduled(fmt.format(java.util.Date(scheduledMs)))
+                }
+                .onFailure { err ->
+                    _isDeletingAccount.value = false
+                    _actionError.value = err.localizedMessage ?: "Failed to schedule account deletion."
+                }
+        }
+    }
+
+    fun reactivateAccount() {
+        viewModelScope.launch {
+            repository.reactivateAccount()
+                .onSuccess {
+                    showNotification(
+                        "Account Reactivated",
+                        "Welcome back! Your scheduled account deletion has been cancelled."
+                    )
+                }
+        }
+    }
+
     fun deleteMyAccount(onDeleted: () -> Unit) {
         if (_isDeletingAccount.value) return
         _isDeletingAccount.value = true
@@ -972,7 +1369,10 @@ class QueerUpViewModel(
         }
     }
 
-    private fun <T> Flow<T>.toUiStateFlow(label: String): StateFlow<UiState<T>> =
+    private fun <T> Flow<T>.toUiStateFlow(
+        label: String,
+        started: SharingStarted = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS)
+    ): StateFlow<UiState<T>> =
         this.map<T, UiState<T>> { UiState.Success(it) }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -985,7 +1385,7 @@ class QueerUpViewModel(
             }
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                started = started,
                 initialValue = UiState.Loading
             )
 
@@ -995,5 +1395,6 @@ class QueerUpViewModel(
     private companion object {
         const val TAG = "QueerUpVM"
         const val STOP_TIMEOUT_MILLIS = 5000L
+        const val NEARBY_PAGE_SIZE = 20
     }
 }

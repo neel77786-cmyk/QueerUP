@@ -107,6 +107,15 @@ data class UserAccountSettings(
     val otpExpiresAt: Timestamp? = null,
     val otpAttempts: Long = 0L,
     val otpLastSentAt: Timestamp? = null,
+    val fcmToken: String? = null,
+    val readChats: Map<String, Long> = emptyMap(),
+    val readRoomSigs: Map<String, String> = emptyMap(),
+    val deletedChats: Map<String, Long> = emptyMap(),
+    val seenTapIds: List<String> = emptyList(),
+    val tapsLastSeenAt: Long = 0L,
+    val deletionRequestedAt: Timestamp? = null,
+    val deletionScheduledFor: Timestamp? = null,
+    val birthYear: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -243,7 +252,15 @@ fun computeDistanceMeters(
     otherLat: Double?,
     otherLng: Double?
 ): Int {
-    if (myLocation == null || otherLat == null || otherLng == null) return 500
+    return computeDistanceMetersOrNull(myLocation, otherLat, otherLng) ?: 500
+}
+
+fun computeDistanceMetersOrNull(
+    myLocation: LocationCoords?,
+    otherLat: Double?,
+    otherLng: Double?
+): Int? {
+    if (myLocation == null || otherLat == null || otherLng == null) return null
     val earthRadiusMeters = 6371000.0
     val dLat = Math.toRadians(otherLat - myLocation.latitude)
     val dLon = Math.toRadians(otherLng - myLocation.longitude)
@@ -252,6 +269,105 @@ fun computeDistanceMeters(
         sin(dLon / 2) * sin(dLon / 2)
     val c = 2 * atan2(sqrt(a), sqrt(1 - a))
     return (earthRadiusMeters * c).roundToInt().coerceAtLeast(10)
+}
+
+const val OFFLINE_VISIBILITY_WINDOW_MS: Long = 2L * 60L * 60L * 1000L
+const val RECENT_OFFLINE_WINDOW_MS: Long = 24L * 60L * 60L * 1000L
+const val HIDE_STALE_OFFLINE_PROFILES: Boolean = false
+const val NEARBY_DISTANCE_SIMILARITY_BAND_METERS: Int = 500
+
+data class NearbyProfileStub(
+    val userId: String,
+    val userIdTag: String = "",
+    val displayName: String = "",
+    val age: Long = 22L,
+    val lookingFor: String = "Dates",
+    val playRole: String = "",
+    val online: Boolean = false,
+    val discoverable: Boolean = true,
+    val showDistance: Boolean = true,
+    val moderationStatus: String = "active",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val lastActiveMs: Long = 0L,
+    val hasAvatar: Boolean = false
+)
+
+fun isProfileActiveForNearby(
+    online: Boolean,
+    lastActiveMs: Long,
+    nowMs: Long,
+    offlineWindowMs: Long = OFFLINE_VISIBILITY_WINDOW_MS,
+    hideStaleOffline: Boolean = HIDE_STALE_OFFLINE_PROFILES
+): Boolean {
+    if (online) return true
+    if (!hideStaleOffline) return true
+    if (lastActiveMs <= 0L) return false
+    return (nowMs - lastActiveMs) <= offlineWindowMs
+}
+
+fun isProfileEligibleForNearby(
+    stub: NearbyProfileStub,
+    currentUserId: String,
+    blockedByMe: Set<String>,
+    blockedMe: Set<String>,
+    nowMs: Long,
+    offlineWindowMs: Long = OFFLINE_VISIBILITY_WINDOW_MS,
+    hideStaleOffline: Boolean = HIDE_STALE_OFFLINE_PROFILES
+): Boolean {
+    if (stub.userId.isBlank() || stub.userId == currentUserId) return false
+    if (!stub.discoverable) return false
+    if (stub.userId in blockedByMe || stub.userId in blockedMe) return false
+    if (stub.moderationStatus.lowercase() in setOf("suspended", "banned", "deleted")) return false
+    return isProfileActiveForNearby(
+        online = stub.online,
+        lastActiveMs = stub.lastActiveMs,
+        nowMs = nowMs,
+        offlineWindowMs = offlineWindowMs,
+        hideStaleOffline = hideStaleOffline
+    )
+}
+
+/**
+ * Early-stage worldwide Nearby ranking:
+ * 1) Tier 0: Online users
+ * 2) Tier 1: Recently active offline users (<= 24 hours)
+ * 3) Tier 2: Older offline users (still shown so Nearby is never empty)
+ * Within each tier: nearest 500m band -> profiles with photos first -> exact distance -> most recent active.
+ */
+fun nearbyStubComparator(
+    myLocation: LocationCoords?,
+    nowMs: Long = System.currentTimeMillis()
+): Comparator<NearbyProfileStub> {
+    return Comparator { a, b ->
+        fun tierOf(stub: NearbyProfileStub): Int = when {
+            stub.online -> 0
+            stub.lastActiveMs > 0L && (nowMs - stub.lastActiveMs) <= RECENT_OFFLINE_WINDOW_MS -> 1
+            else -> 2
+        }
+
+        val tierA = tierOf(a)
+        val tierB = tierOf(b)
+        if (tierA != tierB) return@Comparator tierA.compareTo(tierB)
+
+        val distA = computeDistanceMetersOrNull(myLocation, a.latitude, a.longitude)
+        val distB = computeDistanceMetersOrNull(myLocation, b.latitude, b.longitude)
+
+        val bandA = distA?.div(NEARBY_DISTANCE_SIMILARITY_BAND_METERS) ?: Int.MAX_VALUE
+        val bandB = distB?.div(NEARBY_DISTANCE_SIMILARITY_BAND_METERS) ?: Int.MAX_VALUE
+        if (bandA != bandB) return@Comparator bandA.compareTo(bandB)
+
+        if (a.hasAvatar != b.hasAvatar) return@Comparator if (a.hasAvatar) -1 else 1
+
+        val exactA = distA ?: Int.MAX_VALUE
+        val exactB = distB ?: Int.MAX_VALUE
+        if (exactA != exactB) return@Comparator exactA.compareTo(exactB)
+
+        val activeCmp = b.lastActiveMs.compareTo(a.lastActiveMs)
+        if (activeCmp != 0) return@Comparator activeCmp
+
+        a.userId.compareTo(b.userId)
+    }
 }
 
 fun formatDistance(meters: Int, unitSystem: UnitSystem): String {

@@ -2,6 +2,7 @@
 
 package com.neel.UpQueer.ui.screens
 
+import com.neel.UpQueer.R
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -154,6 +155,28 @@ fun ChatScreen(
     var isTenSecTimerOn by remember { mutableStateOf(false) }
     var viewingAlbumPhotos by remember { mutableStateOf<List<String>?>(null) }
 
+    var localPeerProfile by remember(peerUid, peerProfile) { mutableStateOf(peerProfile) }
+
+    LaunchedEffect(peerUid, peerProfile) {
+        if (peerProfile != null && peerProfile.displayName.isNotBlank()) {
+            localPeerProfile = peerProfile
+        } else if (peerUid.isNotBlank()) {
+            val db = com.google.firebase.firestore.FirebaseFirestore.getInstance(
+                context.getString(R.string.firestore_database_id)
+            )
+            db.collection("profiles").document(peerUid).get()
+                .addOnSuccessListener { snap ->
+                    snap.toObject(DiscoveryProfile::class.java)?.let { loaded ->
+                        if (loaded.displayName.isNotBlank()) {
+                            localPeerProfile = loaded
+                        }
+                    }
+                }
+        }
+    }
+
+    val effectivePeerProfile = localPeerProfile ?: peerProfile
+
     // Block screenshots & screen recording across the entire ChatScreen (all sent photos & albums)
     androidx.compose.runtime.DisposableEffect(Unit) {
         val window = context.findActivity()?.window
@@ -181,10 +204,10 @@ fun ChatScreen(
     ) { results ->
         val granted = (results[Manifest.permission.CAMERA] == true) &&
             (results[Manifest.permission.RECORD_AUDIO] == true)
-        if (granted && peerProfile != null) {
+        if (granted && effectivePeerProfile != null) {
             showAttachPanel = false
             val newCallId = "${currentUserId}_${System.currentTimeMillis()}"
-            onSendText("CALL_INVITE|$newCallId|${peerProfile.displayName}|${System.currentTimeMillis()}")
+            onSendText("CALL_INVITE|$newCallId|${effectivePeerProfile.displayName.ifBlank { "Member" }}|${System.currentTimeMillis()}")
             onStartVideoCall(newCallId, true)
         }
     }
@@ -316,25 +339,28 @@ fun ChatScreen(
     }
     LaunchedEffect(messagesState) {
         if (messagesState is UiState.Success) {
-            try {
-                val arr = org.json.JSONArray()
-                messagesState.data.takeLast(100).forEach { m ->
-                    if (m.imageData?.startsWith("WEBRTC_") != true) {
-                        arr.put(
-                            org.json.JSONObject().apply {
-                                put("id", m.id)
-                                put("senderUid", m.senderUid)
-                                put("recipientUid", m.recipientUid)
-                                put("msgType", m.msgType)
-                                put("text", m.text)
-                                put("locationDetail", m.locationDetail ?: "")
-                                put("sec", m.createdAt?.seconds ?: 0L)
-                            }
-                        )
+            val snapshot = messagesState.data.takeLast(100)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    val arr = org.json.JSONArray()
+                    snapshot.forEach { m ->
+                        if (m.imageData?.startsWith("WEBRTC_") != true) {
+                            arr.put(
+                                org.json.JSONObject().apply {
+                                    put("id", m.id)
+                                    put("senderUid", m.senderUid)
+                                    put("recipientUid", m.recipientUid)
+                                    put("msgType", m.msgType)
+                                    put("text", m.text)
+                                    put("locationDetail", m.locationDetail ?: "")
+                                    put("sec", m.createdAt?.seconds ?: 0L)
+                                }
+                            )
+                        }
                     }
-                }
-                chatCachePrefs.edit().putString("msgs_json", arr.toString()).apply()
-            } catch (_: Exception) {}
+                    chatCachePrefs.edit().putString("msgs_json", arr.toString()).apply()
+                } catch (_: Exception) {}
+            }
         }
     }
     LaunchedEffect(messageList.size) {
@@ -426,22 +452,27 @@ fun ChatScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         ProfileAvatar(
-                            initials = peerProfile?.initials ?: "QU",
-                            gradientIndex = peerProfile?.gradientIndex?.toInt() ?: 0,
-                            avatarBase64 = peerProfile?.avatarBase64,
-                            online = peerProfile?.online,
+                            initials = effectivePeerProfile?.initials ?: "QU",
+                            gradientIndex = effectivePeerProfile?.gradientIndex?.toInt() ?: 0,
+                            avatarBase64 = effectivePeerProfile?.avatarBase64,
+                            online = effectivePeerProfile?.online,
                             size = 40.dp,
                             cornerRadius = 12.dp
                         )
                         Column {
+                            val headerNameText = effectivePeerProfile?.let { prof ->
+                                if (prof.displayName.isNotBlank()) {
+                                    if (prof.age > 0) "${prof.displayName}, ${prof.age}" else prof.displayName
+                                } else "Member"
+                            } ?: "Member"
                             Text(
-                                text = peerProfile?.let { "${it.displayName}, ${it.age}" } ?: "Member",
+                                text = headerNameText,
                                 style = MaterialTheme.typography.titleMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "$distanceLabel • ${if (peerProfile?.online == true) "Online" else "Offline"}",
+                                text = "$distanceLabel • ${if (effectivePeerProfile?.online == true) "Online" else "Offline"}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -451,7 +482,7 @@ fun ChatScreen(
                     }
                 },
                 actions = {
-                    if (peerProfile != null) {
+                    if (effectivePeerProfile != null || peerUid.isNotBlank()) {
                         if (!isBlocked) {
                             IconButton(
                                 onClick = {
@@ -459,7 +490,7 @@ fun ChatScreen(
                                     val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                                     if (hasCam && hasMic) {
                                         val newCallId = "${currentUserId}_${System.currentTimeMillis()}"
-                                        onSendText("CALL_INVITE|$newCallId|${peerProfile?.displayName ?: "Member"}|${System.currentTimeMillis()}")
+                                        onSendText("CALL_INVITE|$newCallId|${effectivePeerProfile?.displayName?.ifBlank { "Member" } ?: "Member"}|${System.currentTimeMillis()}")
                                         onStartVideoCall(newCallId, true)
                                     } else {
                                         callPermissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
@@ -766,10 +797,12 @@ fun ChatScreen(
                                     .fillMaxWidth()
                                     .heightIn(max = 170.dp)
                             ) {
-                                items(quickGallery) { imgBase64 ->
-                                    val thumb = remember(imgBase64) {
-                                        ImageUtils.decodeBase64ToImageBitmap(imgBase64)
-                                    }
+                                items(
+                                    items = quickGallery,
+                                    key = { img -> "${img.length}_${img.take(16)}_${img.takeLast(16)}" },
+                                    contentType = { "quick_gallery_thumb" }
+                                ) { imgBase64 ->
+                                    val thumb = ImageUtils.rememberDecodedImageBitmap(imgBase64, maxDimension = 160)
                                     val isSelected = imgBase64 in selectedQuickImages
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
@@ -911,7 +944,7 @@ fun ChatScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "Start chatting with ${peerProfile?.displayName ?: "them"}",
+                                text = "Start chatting with ${effectivePeerProfile?.displayName?.takeIf { it.isNotBlank() } ?: "them"}",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -937,6 +970,7 @@ fun ChatScreen(
                             }
                         }
                         val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+                        val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
                         val todayStr = remember { dateFormatter.format(java.util.Date()) }
                         val yesterdayStr = remember { dateFormatter.format(java.util.Date(System.currentTimeMillis() - 86_400_000L)) }
                         val showScrollToBottom by remember(messageList.size) {
@@ -958,6 +992,9 @@ fun ChatScreen(
                                     key = { idx ->
                                         val msg = messageList[idx]
                                         msg.id.ifBlank { "${msg.senderUid}_${msg.text.hashCode()}_${msg.createdAt?.seconds}_$idx" }
+                                    },
+                                    contentType = { idx ->
+                                        if (messageList[idx].imageData.isNullOrBlank()) "text_msg" else "media_msg"
                                     }
                                 ) { idx ->
                                     val msg = messageList[idx]
@@ -994,6 +1031,7 @@ fun ChatScreen(
                                         isMine = isMineMsg,
                                         isPeerOnline = peerProfile?.online == true,
                                         albumAllowTimes = albumAllowTimes,
+                                        timeFormatter = timeFormatter,
                                         onImageClick = { imgData ->
                                             previewImageBase64 = imgData
                                             previewMessageId = msg.id
@@ -1163,15 +1201,15 @@ fun ChatScreen(
                         modifier = Modifier.padding(top = 48.dp)
                     ) {
                         ProfileAvatar(
-                            initials = peerProfile?.initials ?: "QU",
-                            gradientIndex = peerProfile?.gradientIndex?.toInt() ?: 0,
-                            avatarBase64 = peerProfile?.avatarBase64,
-                            online = peerProfile?.online,
+                            initials = effectivePeerProfile?.initials ?: "QU",
+                            gradientIndex = effectivePeerProfile?.gradientIndex?.toInt() ?: 0,
+                            avatarBase64 = effectivePeerProfile?.avatarBase64,
+                            online = effectivePeerProfile?.online,
                             size = 110.dp,
                             cornerRadius = 99.dp
                         )
                         Text(
-                            text = peerProfile?.displayName ?: "Member",
+                            text = effectivePeerProfile?.displayName?.takeIf { it.isNotBlank() } ?: "Member",
                             style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                             color = Color.White
                         )
@@ -1382,8 +1420,12 @@ fun ChatScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(albumList) { b64 ->
-                            val bmp = remember(b64) { ImageUtils.decodeBase64ToImageBitmap(b64) }
+                        items(
+                            items = albumList,
+                            key = { b64 -> "${b64.length}_${b64.take(16)}_${b64.takeLast(16)}" },
+                            contentType = { "album_photo" }
+                        ) { b64 ->
+                            val bmp = ImageUtils.rememberDecodedImageBitmap(b64, maxDimension = 320)
                             if (bmp != null) {
                                 Image(
                                     bitmap = bmp,
@@ -1587,9 +1629,7 @@ fun ChatScreen(
                     }
             ) {
                 val cleanBase64 = previewImageBase64?.removePrefix("TIMER10S:")
-                val fullBitmap = remember(cleanBase64) {
-                    ImageUtils.decodeBase64ToImageBitmap(cleanBase64)
-                }
+                val fullBitmap = ImageUtils.rememberDecodedImageBitmap(cleanBase64, maxDimension = 640)
                 if (fullBitmap != null) {
                     Image(
                         bitmap = fullBitmap,
@@ -1644,6 +1684,7 @@ private fun ChatMessageBubble(
     isMine: Boolean,
     isPeerOnline: Boolean = false,
     albumAllowTimes: Map<String, Long> = emptyMap(),
+    timeFormatter: SimpleDateFormat,
     onImageClick: (String) -> Unit,
     onOpenAlbum: (List<String>) -> Unit = {},
     onRequestAlbumView: (String) -> Unit = {},
@@ -1651,7 +1692,6 @@ private fun ChatMessageBubble(
     onSwipeToReply: () -> Unit = {},
     onLongClick: () -> Unit = {}
 ) {
-    val timeFormatter = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     val timeLabel = message.createdAt?.toDate()?.let { timeFormatter.format(it) } ?: ""
 
     val bubbleColor = if (isMine) {
@@ -1775,9 +1815,7 @@ private fun ChatMessageBubble(
                                 }
                             } else {
                                 val cleanBase64 = message.imageData?.removePrefix("TIMER10S:")
-                                val bitmap = remember(cleanBase64) {
-                                    ImageUtils.decodeBase64ToImageBitmap(cleanBase64)
-                                }
+                                val bitmap = ImageUtils.rememberDecodedImageBitmap(cleanBase64, maxDimension = 480)
                                 if (bitmap != null) {
                                     Image(
                                         bitmap = bitmap,

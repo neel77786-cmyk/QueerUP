@@ -126,6 +126,7 @@ fun SettingsScreen(
     onUnblockUser: (String) -> Unit = {},
     isAdmin: Boolean = false,
     pendingReportCount: Int = 0,
+    currentUserId: String = "",
     onOpenAdminModeration: () -> Unit = {},
     onOpenAboutLegal: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -745,27 +746,6 @@ fun SettingsScreen(
                                 }
                             }
                         }
-                        Box {
-                            FilterChip(
-                                selected = distanceFilter != DistanceFilter.ALL,
-                                onClick = { showDistanceMenu = true },
-                                label = { Text(distanceFilter.label) }
-                            )
-                            DropdownMenu(
-                                expanded = showDistanceMenu,
-                                onDismissRequest = { showDistanceMenu = false }
-                            ) {
-                                DistanceFilter.entries.forEach { option ->
-                                    DropdownMenuItem(
-                                        text = { Text(option.label) },
-                                        onClick = {
-                                            onDistanceFilterChange(option)
-                                            showDistanceMenu = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
                         OutlinedButton(onClick = onResetFilters) {
                             Text("Reset")
                         }
@@ -813,6 +793,13 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            // Notifications Customization
+            NotificationSettingsCard(
+                context = context,
+                currentUserId = currentUserId,
+                isBw = com.neel.UpQueer.ui.theme.LocalIsMonochromeTheme.current
+            )
 
             // Account Handle & Session
             BeetrootCard {
@@ -1089,5 +1076,219 @@ private fun PremiumCrownIcon(
             close()
         }
         drawPath(path = path, color = color)
+    }
+}
+
+@Composable
+private fun NotificationSettingsCard(
+    context: android.content.Context,
+    currentUserId: String,
+    isBw: Boolean
+) {
+    var notifPrefs by remember(currentUserId) {
+        mutableStateOf(
+            com.neel.UpQueer.notifications.NotificationHelper.loadPreferences(context, currentUserId)
+        )
+    }
+    var hasPermission by remember {
+        mutableStateOf(com.neel.UpQueer.notifications.NotificationHelper.hasNotificationPermission(context))
+    }
+
+    val permLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasPermission = granted
+    }
+
+    val switchColors = if (isBw) {
+        SwitchDefaults.colors(
+            checkedThumbColor = androidx.compose.ui.graphics.Color.Black,
+            checkedTrackColor = androidx.compose.ui.graphics.Color.White,
+            checkedBorderColor = androidx.compose.ui.graphics.Color.White,
+            uncheckedThumbColor = androidx.compose.ui.graphics.Color(0xFFB3B3B3),
+            uncheckedTrackColor = androidx.compose.ui.graphics.Color(0xFF1A1A1A),
+            uncheckedBorderColor = androidx.compose.ui.graphics.Color(0xFF444444)
+        )
+    } else {
+        SwitchDefaults.colors()
+    }
+
+    val updatePrefs: (com.neel.UpQueer.notifications.NotificationPreferences) -> Unit = { updated ->
+        notifPrefs = updated
+        com.neel.UpQueer.notifications.NotificationHelper.savePreferences(context, currentUserId, updated)
+    }
+
+    BeetrootCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Notifications",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (notifPrefs.masterEnabled) {
+                            "Alerts, pop-ups & background push enabled"
+                        } else {
+                            "All notifications muted"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = notifPrefs.masterEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled && !hasPermission && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                            permLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        updatePrefs(notifPrefs.copy(masterEnabled = enabled))
+                    },
+                    colors = switchColors,
+                    modifier = Modifier.testTag("notifications_master_switch")
+                )
+            }
+
+            if (!hasPermission && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "System notification permission is off",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = com.neel.UpQueer.ui.theme.UnreadBadgeBrightRed,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { permLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+                    ) {
+                        Text("Allow")
+                    }
+                }
+            }
+
+            if (notifPrefs.masterEnabled) {
+                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
+                NotifToggleRow(
+                    label = "Messages",
+                    subtitle = "New chat alerts",
+                    checked = notifPrefs.messagesEnabled,
+                    onCheckedChange = { updatePrefs(notifPrefs.copy(messagesEnabled = it)) },
+                    switchColors = switchColors
+                )
+                NotifToggleRow(
+                    label = "Video Calls",
+                    subtitle = "Incoming call alerts",
+                    checked = notifPrefs.callsEnabled,
+                    onCheckedChange = { updatePrefs(notifPrefs.copy(callsEnabled = it)) },
+                    switchColors = switchColors
+                )
+                NotifToggleRow(
+                    label = "Taps & Likes",
+                    subtitle = "When someone sends a tap",
+                    checked = notifPrefs.tapsEnabled,
+                    onCheckedChange = { updatePrefs(notifPrefs.copy(tapsEnabled = it)) },
+                    switchColors = switchColors
+                )
+                NotifToggleRow(
+                    label = "Profile Views",
+                    subtitle = "When someone views your profile",
+                    checked = notifPrefs.viewsEnabled,
+                    onCheckedChange = { updatePrefs(notifPrefs.copy(viewsEnabled = it)) },
+                    switchColors = switchColors
+                )
+                NotifToggleRow(
+                    label = "Pop-up Banner",
+                    subtitle = "Heads-up & in-app popup",
+                    checked = notifPrefs.popupEnabled,
+                    onCheckedChange = { updatePrefs(notifPrefs.copy(popupEnabled = it)) },
+                    switchColors = switchColors
+                )
+                NotifToggleRow(
+                    label = "Sound",
+                    subtitle = "Play notification tone",
+                    checked = notifPrefs.soundEnabled,
+                    onCheckedChange = { updatePrefs(notifPrefs.copy(soundEnabled = it)) },
+                    switchColors = switchColors
+                )
+                NotifToggleRow(
+                    label = "Vibration",
+                    subtitle = "Vibrate on alerts",
+                    checked = notifPrefs.vibrationEnabled,
+                    onCheckedChange = { updatePrefs(notifPrefs.copy(vibrationEnabled = it)) },
+                    switchColors = switchColors
+                )
+                NotifToggleRow(
+                    label = "Show Message Preview",
+                    subtitle = "Display text in notifications",
+                    checked = notifPrefs.showPreviewText,
+                    onCheckedChange = { updatePrefs(notifPrefs.copy(showPreviewText = it)) },
+                    switchColors = switchColors
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        com.neel.UpQueer.notifications.NotificationHelper.showSystemNotification(
+                            context = context,
+                            userId = currentUserId,
+                            title = "QueerUp Test Notification",
+                            body = "Pop-up, sound & notification alerts are working!",
+                            category = com.neel.UpQueer.notifications.NotificationCategory.TEST,
+                            openRoute = "chats"
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Send Test Notification")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotifToggleRow(
+    label: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    switchColors: androidx.compose.material3.SwitchColors
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = switchColors
+        )
     }
 }

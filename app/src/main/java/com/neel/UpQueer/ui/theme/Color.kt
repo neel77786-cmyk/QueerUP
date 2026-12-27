@@ -34,6 +34,7 @@ val StatusOnlineGreen = Color(0xFF34D399)
 val StatusOfflineMuted = Color(0x55FDA4AF)
 val VerifiedEmerald = Color(0xFF6EE7B7)
 val AlertRoseError = Color(0xFFFB7185)
+val UnreadBadgeBrightRed = Color(0xFFFF1744)
 
 // Monochrome Black & White (B&W) Palette
 val BwBackground = Color(0xFF000000)

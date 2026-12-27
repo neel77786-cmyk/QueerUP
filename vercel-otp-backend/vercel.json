@@ -5,6 +5,7 @@
     { "src": "/api/verify-otp", "dest": "/api/verify-otp.js" },
     { "src": "/api/livekit-token", "dest": "/api/livekit-token.js" },
     { "src": "/api/check-avatar", "dest": "/api/check-avatar.js" },
-    { "src": "/api/report-alert", "dest": "/api/report-alert.js" }
+    { "src": "/api/report-alert", "dest": "/api/report-alert.js" },
+    { "src": "/api/send-push", "dest": "/api/send-push.js" }
   ]
 }

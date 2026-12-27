@@ -148,9 +148,10 @@ fun ProfileDetailDialog(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        val heroBitmap = remember(profile.avatarBase64) {
-                            ImageUtils.decodeBase64ToImageBitmap(profile.avatarBase64)
-                        }
+                        val heroBitmap = ImageUtils.rememberDecodedImageBitmap(
+                            raw = profile.avatarBase64,
+                            maxDimension = 512
+                        )
                         if (heroBitmap != null) {
                             Image(
                                 bitmap = heroBitmap,
