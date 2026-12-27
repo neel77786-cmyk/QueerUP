@@ -396,6 +396,27 @@ class QueerUpRepository(
         }
     }
 
+    fun observeProfile(userId: String): Flow<DiscoveryProfile?> = flow {
+        if (userId.isBlank()) {
+            emit(null)
+            return@flow
+        }
+        requireUserId()
+        emitAll(
+            db.collection("profiles").document(userId)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            DiscoveryProfile::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    } else null
+                }
+                .catch { emit(null) }
+        )
+    }
+
     suspend fun fetchProfileById(userId: String, forceServer: Boolean = false): DiscoveryProfile? {
         if (userId.isBlank()) return null
         val docRef = db.collection("profiles").document(userId)
@@ -811,8 +832,6 @@ class QueerUpRepository(
         val docPath = "profiles/$uid"
         return try {
             val docRef = db.collection("profiles").document(uid)
-            val snap = docRef.get().await()
-            if (!snap.exists()) return Result.success(Unit)
             val updateMap = mutableMapOf<String, Any>(
                 "online" to online,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -825,6 +844,13 @@ class QueerUpRepository(
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                Result.success(Unit)
+            } else {
+                handleFirestoreError(e, OperationType.UPDATE, docPath)
+                Result.failure(e)
+            }
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)

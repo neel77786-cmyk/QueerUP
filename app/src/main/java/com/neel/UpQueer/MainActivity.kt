@@ -619,11 +619,11 @@ private fun AuthenticatedQueerUpApp(
             var reportTargetProfile by remember { mutableStateOf<DiscoveryProfile?>(null) }
             var reportErrorMsg by remember { mutableStateOf<String?>(null) }
 
-            // Reasonable automatic refresh interval (every 2 minutes while viewing Nearby)
+            // Reasonable automatic refresh interval (every 30 seconds while viewing Nearby)
             LaunchedEffect(currentRoute) {
                 if (currentRoute == ROUTE_NEARBY) {
                     while (true) {
-                        kotlinx.coroutines.delay(120_000L)
+                        kotlinx.coroutines.delay(30_000L)
                         viewModel.refreshNearby(isAutoRefresh = true)
                     }
                 }

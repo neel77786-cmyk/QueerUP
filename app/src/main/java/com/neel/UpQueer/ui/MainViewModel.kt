@@ -406,7 +406,12 @@ class QueerUpViewModel(
 
                 val windowStubs = stubsState.data.take(targetCount)
                 val items = windowStubs.mapNotNull { stub ->
-                    val profile = hydratedMap[stub.userId] ?: return@mapNotNull null
+                    val cachedProfile = hydratedMap[stub.userId] ?: return@mapNotNull null
+                    val profile = cachedProfile.copy(
+                        online = stub.online,
+                        latitude = stub.latitude ?: cachedProfile.latitude,
+                        longitude = stub.longitude ?: cachedProfile.longitude
+                    )
                     val dist = computeDistanceMeters(loc, profile.latitude, profile.longitude)
                     NearbyItem(
                         profile = profile,
@@ -433,6 +438,21 @@ class QueerUpViewModel(
         // Silently record IP + safe device metadata in restricted security_logs (non-blocking)
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             repository.recordSecurityAuditLog()
+        }
+
+        // Real-time online/offline status listener for whichever peer chat or profile is currently open
+        viewModelScope.launch {
+            combine(_activeChatPeerId, _selectedProfileId) { chatPeer, selectedPeer ->
+                (chatPeer?.takeIf { it.isNotBlank() && it != currentUserId }
+                    ?: selectedPeer?.takeIf { it.isNotBlank() && it != currentUserId })
+            }.flatMapLatest { targetUid ->
+                if (targetUid == null) flowOf(null)
+                else repository.observeProfile(targetUid)
+            }.collect { liveProfile ->
+                if (liveProfile != null && liveProfile.userId.isNotBlank()) {
+                    _hydratedProfilesMap.value = _hydratedProfilesMap.value + (liveProfile.userId to liveProfile)
+                }
+            }
         }
 
         // Automatically hide Admin profile from Nearby discovery for all users
