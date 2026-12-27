@@ -1517,7 +1517,7 @@ private fun AuthenticatedQueerUpApp(
                 }
             }
 
-            // Post-login Community Growth Welcome Popup (auto-disables once 300+ profiles exist)
+            // Post-login Community Growth Welcome Popup (once every 24h, auto-disables once 300+ profiles exist)
             var hasShownCommunityWelcome by remember(viewModel.currentUserId) { mutableStateOf(false) }
             var showCommunityWelcome by remember(viewModel.currentUserId) { mutableStateOf(false) }
             LaunchedEffect(allProfilesState, myProfileState) {
@@ -1526,7 +1526,13 @@ private fun AuthenticatedQueerUpApp(
                 if (!hasShownCommunityWelcome && myProf != null && profilesList != null) {
                     hasShownCommunityWelcome = true
                     if (profilesList.size < 300) {
-                        showCommunityWelcome = true
+                        val nowMs = System.currentTimeMillis()
+                        val lastShownMs = readChatsPrefs.getLong("__community_welcome_last_shown_ms__", 0L)
+                        val twentyFourHoursMs = 24L * 60L * 60L * 1000L
+                        if (lastShownMs == 0L || (nowMs - lastShownMs) >= twentyFourHoursMs) {
+                            readChatsPrefs.edit().putLong("__community_welcome_last_shown_ms__", nowMs).apply()
+                            showCommunityWelcome = true
+                        }
                     }
                 }
             }

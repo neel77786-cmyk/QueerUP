@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,8 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MarkEmailRead
@@ -1093,6 +1096,7 @@ private fun NotificationSettingsCard(
     var hasPermission by remember {
         mutableStateOf(com.neel.UpQueer.notifications.NotificationHelper.hasNotificationPermission(context))
     }
+    var isExpanded by remember { mutableStateOf(false) }
 
     val permLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -1126,7 +1130,9 @@ private fun NotificationSettingsCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { isExpanded = !isExpanded },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -1138,7 +1144,7 @@ private fun NotificationSettingsCard(
                     )
                     Text(
                         text = if (notifPrefs.masterEnabled) {
-                            "Alerts, pop-ups & background push enabled"
+                            if (isExpanded) "Tap to collapse" else "Tap to customize alerts & push"
                         } else {
                             "All notifications muted"
                         },
@@ -1146,7 +1152,16 @@ private fun NotificationSettingsCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
+                Icon(
+                    imageVector = if (isExpanded) {
+                        androidx.compose.material.icons.Icons.Default.ExpandLess
+                    } else {
+                        androidx.compose.material.icons.Icons.Default.ExpandMore
+                    },
+                    contentDescription = if (isExpanded) "Collapse notifications" else "Expand notifications",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 Switch(
                     checked = notifPrefs.masterEnabled,
                     onCheckedChange = { enabled ->
@@ -1160,100 +1175,91 @@ private fun NotificationSettingsCard(
                 )
             }
 
-            if (!hasPermission && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                Row(
+            androidx.compose.animation.AnimatedVisibility(visible = isExpanded) {
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "System notification permission is off",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = com.neel.UpQueer.ui.theme.UnreadBadgeBrightRed,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        onClick = { permLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
-                    ) {
-                        Text("Allow")
+                    if (!hasPermission && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "System notification permission is off",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = com.neel.UpQueer.ui.theme.UnreadBadgeBrightRed,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { permLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+                            ) {
+                                Text("Allow")
+                            }
+                        }
                     }
-                }
-            }
 
-            if (notifPrefs.masterEnabled) {
-                androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    if (notifPrefs.masterEnabled) {
+                        androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-                NotifToggleRow(
-                    label = "Messages",
-                    subtitle = "New chat alerts",
-                    checked = notifPrefs.messagesEnabled,
-                    onCheckedChange = { updatePrefs(notifPrefs.copy(messagesEnabled = it)) },
-                    switchColors = switchColors
-                )
-                NotifToggleRow(
-                    label = "Video Calls",
-                    subtitle = "Incoming call alerts",
-                    checked = notifPrefs.callsEnabled,
-                    onCheckedChange = { updatePrefs(notifPrefs.copy(callsEnabled = it)) },
-                    switchColors = switchColors
-                )
-                NotifToggleRow(
-                    label = "Taps & Likes",
-                    subtitle = "When someone sends a tap",
-                    checked = notifPrefs.tapsEnabled,
-                    onCheckedChange = { updatePrefs(notifPrefs.copy(tapsEnabled = it)) },
-                    switchColors = switchColors
-                )
-                NotifToggleRow(
-                    label = "Profile Views",
-                    subtitle = "When someone views your profile",
-                    checked = notifPrefs.viewsEnabled,
-                    onCheckedChange = { updatePrefs(notifPrefs.copy(viewsEnabled = it)) },
-                    switchColors = switchColors
-                )
-                NotifToggleRow(
-                    label = "Pop-up Banner",
-                    subtitle = "Heads-up & in-app popup",
-                    checked = notifPrefs.popupEnabled,
-                    onCheckedChange = { updatePrefs(notifPrefs.copy(popupEnabled = it)) },
-                    switchColors = switchColors
-                )
-                NotifToggleRow(
-                    label = "Sound",
-                    subtitle = "Play notification tone",
-                    checked = notifPrefs.soundEnabled,
-                    onCheckedChange = { updatePrefs(notifPrefs.copy(soundEnabled = it)) },
-                    switchColors = switchColors
-                )
-                NotifToggleRow(
-                    label = "Vibration",
-                    subtitle = "Vibrate on alerts",
-                    checked = notifPrefs.vibrationEnabled,
-                    onCheckedChange = { updatePrefs(notifPrefs.copy(vibrationEnabled = it)) },
-                    switchColors = switchColors
-                )
-                NotifToggleRow(
-                    label = "Show Message Preview",
-                    subtitle = "Display text in notifications",
-                    checked = notifPrefs.showPreviewText,
-                    onCheckedChange = { updatePrefs(notifPrefs.copy(showPreviewText = it)) },
-                    switchColors = switchColors
-                )
-
-                OutlinedButton(
-                    onClick = {
-                        com.neel.UpQueer.notifications.NotificationHelper.showSystemNotification(
-                            context = context,
-                            userId = currentUserId,
-                            title = "QueerUp Test Notification",
-                            body = "Pop-up, sound & notification alerts are working!",
-                            category = com.neel.UpQueer.notifications.NotificationCategory.TEST,
-                            openRoute = "chats"
+                        NotifToggleRow(
+                            label = "Messages",
+                            subtitle = "New chat alerts",
+                            checked = notifPrefs.messagesEnabled,
+                            onCheckedChange = { updatePrefs(notifPrefs.copy(messagesEnabled = it)) },
+                            switchColors = switchColors
                         )
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Send Test Notification")
+                        NotifToggleRow(
+                            label = "Video Calls",
+                            subtitle = "Incoming call alerts",
+                            checked = notifPrefs.callsEnabled,
+                            onCheckedChange = { updatePrefs(notifPrefs.copy(callsEnabled = it)) },
+                            switchColors = switchColors
+                        )
+                        NotifToggleRow(
+                            label = "Taps & Likes",
+                            subtitle = "When someone sends a tap",
+                            checked = notifPrefs.tapsEnabled,
+                            onCheckedChange = { updatePrefs(notifPrefs.copy(tapsEnabled = it)) },
+                            switchColors = switchColors
+                        )
+                        NotifToggleRow(
+                            label = "Profile Views",
+                            subtitle = "When someone views your profile",
+                            checked = notifPrefs.viewsEnabled,
+                            onCheckedChange = { updatePrefs(notifPrefs.copy(viewsEnabled = it)) },
+                            switchColors = switchColors
+                        )
+                        NotifToggleRow(
+                            label = "Pop-up Banner",
+                            subtitle = "Heads-up & in-app popup",
+                            checked = notifPrefs.popupEnabled,
+                            onCheckedChange = { updatePrefs(notifPrefs.copy(popupEnabled = it)) },
+                            switchColors = switchColors
+                        )
+                        NotifToggleRow(
+                            label = "Sound",
+                            subtitle = "Play notification tone",
+                            checked = notifPrefs.soundEnabled,
+                            onCheckedChange = { updatePrefs(notifPrefs.copy(soundEnabled = it)) },
+                            switchColors = switchColors
+                        )
+                        NotifToggleRow(
+                            label = "Vibration",
+                            subtitle = "Vibrate on alerts",
+                            checked = notifPrefs.vibrationEnabled,
+                            onCheckedChange = { updatePrefs(notifPrefs.copy(vibrationEnabled = it)) },
+                            switchColors = switchColors
+                        )
+                        NotifToggleRow(
+                            label = "Show Message Preview",
+                            subtitle = "Display text in notifications",
+                            checked = notifPrefs.showPreviewText,
+                            onCheckedChange = { updatePrefs(notifPrefs.copy(showPreviewText = it)) },
+                            switchColors = switchColors
+                        )
+                    }
                 }
             }
         }
