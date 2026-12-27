@@ -15,6 +15,9 @@ function initFirebaseAdmin() {
   } else {
     serviceAccount = JSON.parse(Buffer.from(raw, "base64").toString("utf8"));
   }
+  if (serviceAccount && typeof serviceAccount.private_key === "string") {
+    serviceAccount.private_key = serviceAccount.private_key.replace(/\\n/g, "\n");
+  }
   return admin.initializeApp({
     credential: admin.credential.cert(serviceAccount)
   });
