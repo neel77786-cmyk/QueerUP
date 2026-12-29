@@ -132,14 +132,12 @@ object ImageUtils {
         if (raw.isNullOrBlank()) return null
         val key = buildCacheKey(raw, maxDimension)
         val cached = bitmapCache.get(key)
-        val result by produceState(initialValue = cached, key1 = key) {
-            if (value == null) {
-                value = withContext(Dispatchers.Default) {
-                    decodeBase64ToImageBitmap(raw, maxDimension)
-                }
+        val result by produceState<ImageBitmap?>(initialValue = cached, key1 = key) {
+            value = cached ?: withContext(Dispatchers.Default) {
+                decodeBase64ToImageBitmap(raw, maxDimension)
             }
         }
-        return result
+        return cached ?: result
     }
 
     private fun buildCacheKey(raw: String, maxDimension: Int): String {
