@@ -1098,11 +1098,6 @@ class QueerUpViewModel(
 
     fun updateProfileAvatar(avatarBase64: String) {
         viewModelScope.launch {
-            val (isSafe, reason) = com.neel.UpQueer.auth.VercelOtpService.checkProfileAvatar(avatarBase64)
-            if (!isSafe) {
-                _actionError.value = reason ?: "Nude or explicit photos are not allowed. Please upload another photo."
-                return@launch
-            }
             repository.updateAvatarBase64(avatarBase64)
                 .onFailure { _actionError.value = it.localizedMessage ?: "Failed to update profile photo." }
         }

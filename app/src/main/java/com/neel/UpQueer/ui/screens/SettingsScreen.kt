@@ -145,6 +145,7 @@ fun SettingsScreen(
     var showProfileInfoDialog by remember { mutableStateOf(false) }
     var avatarWarning by remember { mutableStateOf<String?>(null) }
     var isCheckingAvatar by remember { mutableStateOf(false) }
+    var localAvatarPreview by remember(currentAvatarBase64) { mutableStateOf<String?>(null) }
 
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -157,6 +158,7 @@ fun SettingsScreen(
                 if (encoded != null) {
                     val (isSafe, reason) = com.neel.UpQueer.auth.VercelOtpService.checkProfileAvatar(encoded)
                     if (isSafe) {
+                        localAvatarPreview = encoded
                         onUpdateAvatar(encoded)
                     } else {
                         avatarWarning = reason ?: "⚠ Nude or explicit photos are not allowed. Please upload another photo."
@@ -225,7 +227,7 @@ fun SettingsScreen(
                         ProfileAvatar(
                             initials = currentInitials,
                             gradientIndex = 0,
-                            avatarBase64 = currentAvatarBase64,
+                            avatarBase64 = localAvatarPreview ?: currentAvatarBase64,
                             online = null,
                             size = 56.dp,
                             cornerRadius = 16.dp
