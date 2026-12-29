@@ -198,6 +198,7 @@ fun AppContent(
 
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     var showWelcome by remember { mutableStateOf(true) }
+    var sessionNonce by remember { androidx.compose.runtime.mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(5200L)
@@ -213,9 +214,10 @@ fun AppContent(
             AuthScreen(onAuthSuccess = {})
         } else {
             val uid = user.uid
-            key(uid) {
+            val vmKey = "${uid}_$sessionNonce"
+            key(vmKey) {
                 val viewModel: QueerUpViewModel = viewModel(
-                    key = uid,
+                    key = vmKey,
                     factory = viewModelFactory {
                         initializer {
                             val app = checkNotNull(this[APPLICATION_KEY]) {
@@ -245,7 +247,14 @@ fun AppContent(
                     onThemeResolved = onThemeResolved,
                     onSignOut = {
                         viewModel.setOnlinePresence(false)
-                        signOut(credentialManager = credentialManager, scope = scope)
+                        signOut(
+                            credentialManager = credentialManager,
+                            scope = scope,
+                            onSignOutComplete = {
+                                (context as? androidx.activity.ComponentActivity)?.viewModelStore?.clear()
+                                sessionNonce++
+                            }
+                        )
                     }
                 )
             }
