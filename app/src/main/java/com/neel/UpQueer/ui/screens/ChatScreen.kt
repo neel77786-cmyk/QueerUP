@@ -156,21 +156,38 @@ fun ChatScreen(
     var previewMessageId by remember { mutableStateOf<String?>(null) }
     var previewIsTimer10s by remember { mutableStateOf(false) }
     var isTenSecTimerOn by remember { mutableStateOf(false) }
-    val timer10sPrefs = remember(currentUserId) {
-        context.getSharedPreferences("queerup_timer10s_quota_$currentUserId", android.content.Context.MODE_PRIVATE)
+    val timer10sPrefs = remember {
+        context.applicationContext.getSharedPreferences("queerup_timer10s_quota_v1", android.content.Context.MODE_PRIVATE)
     }
-    var timer10sFreeUsed by remember(currentUserId) {
+    var timer10sFreeUsed by remember {
         val now = System.currentTimeMillis()
         val windowStart = timer10sPrefs.getLong("window_start_ms", 0L)
         if (windowStart == 0L || (now - windowStart) >= 24L * 60L * 60L * 1000L) {
-            timer10sPrefs.edit().putLong("window_start_ms", now).putInt("free_used", 0).apply()
-            androidx.compose.runtime.mutableIntStateOf(0)
+            // Check legacy per-user prefs once so existing usage in the current 24h window is preserved
+            val legacyPrefs = context.applicationContext.getSharedPreferences("queerup_timer10s_quota_$currentUserId", android.content.Context.MODE_PRIVATE)
+            val legacyStart = legacyPrefs.getLong("window_start_ms", 0L)
+            if (legacyStart > 0L && (now - legacyStart) < 24L * 60L * 60L * 1000L) {
+                val legacyUsed = legacyPrefs.getInt("free_used", 0).coerceIn(0, 5)
+                timer10sPrefs.edit().putLong("window_start_ms", legacyStart).putInt("free_used", legacyUsed).apply()
+                androidx.compose.runtime.mutableIntStateOf(legacyUsed)
+            } else {
+                timer10sPrefs.edit().putLong("window_start_ms", now).putInt("free_used", 0).apply()
+                androidx.compose.runtime.mutableIntStateOf(0)
+            }
         } else {
             androidx.compose.runtime.mutableIntStateOf(timer10sPrefs.getInt("free_used", 0).coerceIn(0, 5))
         }
     }
-    var timer10sRewardCredits by remember(currentUserId) {
-        androidx.compose.runtime.mutableIntStateOf(timer10sPrefs.getInt("reward_credits", 0).coerceAtLeast(0))
+    var timer10sRewardCredits by remember {
+        val legacyPrefs = context.applicationContext.getSharedPreferences("queerup_timer10s_quota_$currentUserId", android.content.Context.MODE_PRIVATE)
+        val mergedCredits = maxOf(
+            timer10sPrefs.getInt("reward_credits", 0),
+            legacyPrefs.getInt("reward_credits", 0)
+        ).coerceAtLeast(0)
+        if (mergedCredits != timer10sPrefs.getInt("reward_credits", 0)) {
+            timer10sPrefs.edit().putInt("reward_credits", mergedCredits).apply()
+        }
+        androidx.compose.runtime.mutableIntStateOf(mergedCredits)
     }
     var showTimer10sRewardDialog by remember { mutableStateOf(false) }
     var isLoadingTimer10sAd by remember { mutableStateOf(false) }
