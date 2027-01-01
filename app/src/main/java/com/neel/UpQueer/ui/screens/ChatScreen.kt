@@ -1590,6 +1590,16 @@ fun ChatScreen(
     }
 
     if (previewImageBase64 != null) {
+        val closePreview: () -> Unit = {
+            val idToDelete = previewMessageId
+            val shouldDelete = previewIsTimer10s && !idToDelete.isNullOrBlank()
+            previewImageBase64 = null
+            previewMessageId = null
+            previewIsTimer10s = false
+            if (shouldDelete) {
+                onDeleteMessageForEveryone(idToDelete!!)
+            }
+        }
         var remainingSeconds by remember(previewMessageId, previewIsTimer10s) {
             androidx.compose.runtime.mutableIntStateOf(if (previewIsTimer10s) 10 else 0)
         }
@@ -1599,19 +1609,11 @@ fun ChatScreen(
                     remainingSeconds = sec
                     kotlinx.coroutines.delay(1000L)
                 }
-                val idToDelete = previewMessageId!!
-                previewImageBase64 = null
-                previewMessageId = null
-                previewIsTimer10s = false
-                onDeleteMessageForEveryone(idToDelete)
+                closePreview()
             }
         }
         Dialog(
-            onDismissRequest = {
-                previewImageBase64 = null
-                previewMessageId = null
-                previewIsTimer10s = false
-            },
+            onDismissRequest = closePreview,
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             val dialogWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
@@ -1622,11 +1624,7 @@ fun ChatScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.95f))
-                    .clickable {
-                        previewImageBase64 = null
-                        previewMessageId = null
-                        previewIsTimer10s = false
-                    }
+                    .clickable { closePreview() }
             ) {
                 val cleanBase64 = previewImageBase64?.removePrefix("TIMER10S:")
                 val fullBitmap = ImageUtils.rememberDecodedImageBitmap(cleanBase64, maxDimension = 640)
@@ -1657,11 +1655,7 @@ fun ChatScreen(
                     }
                 }
                 IconButton(
-                    onClick = {
-                        previewImageBase64 = null
-                        previewMessageId = null
-                        previewIsTimer10s = false
-                    },
+                    onClick = closePreview,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(16.dp)
