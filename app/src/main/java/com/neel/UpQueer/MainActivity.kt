@@ -1315,6 +1315,10 @@ private fun AuthenticatedQueerUpApp(
                                         hasMoreOlderMessages = hasMoreOlderMessages,
                                         isLoadingOlderMessages = isLoadingOlderMessages,
                                         onLoadOlderMessages = viewModel::loadOlderChatMessages,
+                                        serverTimer10sWindowStartMs = settings?.timer10sWindowStartMs ?: 0L,
+                                        serverTimer10sFreeUsed = settings?.timer10sFreeUsed ?: 0,
+                                        serverTimer10sRewardCredits = settings?.timer10sRewardCredits ?: 0,
+                                        onSyncTimer10sQuota = viewModel::syncTimer10sQuota,
                                         myLocation = myLocation,
                                         unitSystem = unitSystem,
                                         onBack = {

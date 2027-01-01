@@ -904,6 +904,12 @@ class QueerUpViewModel(
         repository.syncTapsSeenState(currentUserId, seenTapIds, lastSeenAt)
     }
 
+    fun syncTimer10sQuota(windowStartMs: Long, freeUsed: Int, rewardCredits: Int) {
+        viewModelScope.launch {
+            repository.syncTimer10sQuota(currentUserId, windowStartMs, freeUsed, rewardCredits)
+        }
+    }
+
     fun deleteChatPermanently(roomId: String, peerUid: String, deletedTs: Long) {
         viewModelScope.launch {
             repository.deleteChatPermanently(roomId, peerUid, deletedTs)

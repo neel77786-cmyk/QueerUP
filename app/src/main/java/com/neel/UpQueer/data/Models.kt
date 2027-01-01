@@ -116,6 +116,9 @@ data class UserAccountSettings(
     val deletionRequestedAt: Timestamp? = null,
     val deletionScheduledFor: Timestamp? = null,
     val birthYear: Long? = null,
+    val timer10sWindowStartMs: Long = 0L,
+    val timer10sFreeUsed: Int = 0,
+    val timer10sRewardCredits: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

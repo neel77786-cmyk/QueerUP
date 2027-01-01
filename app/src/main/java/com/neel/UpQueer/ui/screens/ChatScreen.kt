@@ -145,6 +145,10 @@ fun ChatScreen(
     hasMoreOlderMessages: Boolean = false,
     isLoadingOlderMessages: Boolean = false,
     onLoadOlderMessages: () -> Unit = {},
+    serverTimer10sWindowStartMs: Long = 0L,
+    serverTimer10sFreeUsed: Int = 0,
+    serverTimer10sRewardCredits: Int = 0,
+    onSyncTimer10sQuota: (windowStartMs: Long, freeUsed: Int, rewardCredits: Int) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -199,20 +203,52 @@ fun ChatScreen(
         if (windowStart == 0L || (now - windowStart) >= 24L * 60L * 60L * 1000L) {
             timer10sFreeUsed = 0
             timer10sPrefs.edit().putLong("window_start_ms", now).putInt("free_used", 0).apply()
+            onSyncTimer10sQuota(now, 0, timer10sRewardCredits)
+        }
+    }
+    LaunchedEffect(serverTimer10sWindowStartMs, serverTimer10sFreeUsed, serverTimer10sRewardCredits) {
+        val now = System.currentTimeMillis()
+        val dayMs = 24L * 60L * 60L * 1000L
+        if (serverTimer10sWindowStartMs > 0L && (now - serverTimer10sWindowStartMs) < dayMs) {
+            val localStart = timer10sPrefs.getLong("window_start_ms", 0L)
+            val localUsed = timer10sFreeUsed
+            val serverUsed = serverTimer10sFreeUsed.coerceIn(0, 5)
+            // Keep the stricter (higher) usage within the active 24h window so clearing app data cannot reset free sends
+            val effectiveStart = if (localStart > 0L && (now - localStart) < dayMs) {
+                minOf(localStart, serverTimer10sWindowStartMs)
+            } else {
+                serverTimer10sWindowStartMs
+            }
+            val effectiveUsed = maxOf(localUsed, serverUsed)
+            val effectiveCredits = if (timer10sRewardCredits == 0 && serverTimer10sRewardCredits > 0) {
+                serverTimer10sRewardCredits
+            } else {
+                timer10sRewardCredits
+            }
+            timer10sFreeUsed = effectiveUsed
+            timer10sRewardCredits = effectiveCredits
+            timer10sPrefs.edit()
+                .putLong("window_start_ms", effectiveStart)
+                .putInt("free_used", effectiveUsed)
+                .putInt("reward_credits", effectiveCredits)
+                .apply()
         }
     }
     val remainingTimer10sCount = (5 - timer10sFreeUsed).coerceAtLeast(0) + timer10sRewardCredits
     val consumeOneTimer10sCredit: () -> Boolean = {
         syncTimer10sWindow()
+        val windowStart = timer10sPrefs.getLong("window_start_ms", System.currentTimeMillis())
         when {
             timer10sFreeUsed < 5 -> {
                 timer10sFreeUsed += 1
                 timer10sPrefs.edit().putInt("free_used", timer10sFreeUsed).apply()
+                onSyncTimer10sQuota(windowStart, timer10sFreeUsed, timer10sRewardCredits)
                 true
             }
             timer10sRewardCredits > 0 -> {
                 timer10sRewardCredits -= 1
                 timer10sPrefs.edit().putInt("reward_credits", timer10sRewardCredits).apply()
+                onSyncTimer10sQuota(windowStart, timer10sFreeUsed, timer10sRewardCredits)
                 true
             }
             else -> false
@@ -1744,6 +1780,8 @@ fun ChatScreen(
                             onRewardEarned = {
                                 timer10sRewardCredits += 10
                                 timer10sPrefs.edit().putInt("reward_credits", timer10sRewardCredits).apply()
+                                val windowStart = timer10sPrefs.getLong("window_start_ms", System.currentTimeMillis())
+                                onSyncTimer10sQuota(windowStart, timer10sFreeUsed, timer10sRewardCredits)
                                 isTenSecTimerOn = true
                                 showTimer10sRewardDialog = false
                             },

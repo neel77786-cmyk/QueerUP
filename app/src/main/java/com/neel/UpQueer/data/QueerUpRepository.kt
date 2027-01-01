@@ -200,6 +200,23 @@ class QueerUpRepository(
             }
     }
 
+    suspend fun syncTimer10sQuota(uid: String, windowStartMs: Long, freeUsed: Int, rewardCredits: Int) {
+        if (uid.isBlank()) return
+        try {
+            ensureUserSettingsInitialized(uid)
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "timer10sWindowStartMs" to windowStartMs.coerceAtLeast(0L),
+                        "timer10sFreeUsed" to freeUsed.coerceIn(0, 5),
+                        "timer10sRewardCredits" to rewardCredits.coerceIn(0, 1000),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+        } catch (_: Exception) {}
+    }
+
     suspend fun deleteChatPermanently(roomId: String, peerUid: String, deletedTs: Long): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Must be signed in"))

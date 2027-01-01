@@ -86,7 +86,10 @@ service cloud.firestore {
              (!('tapsLastSeenAt' in data) || data.tapsLastSeenAt is int) &&
              (!('deletionRequestedAt' in data) || data.deletionRequestedAt is timestamp) &&
              (!('deletionScheduledFor' in data) || data.deletionScheduledFor is timestamp) &&
-             (!('birthYear' in data) || (data.birthYear is int && data.birthYear >= 1900 && data.birthYear <= 2100));
+             (!('birthYear' in data) || (data.birthYear is int && data.birthYear >= 1900 && data.birthYear <= 2100)) &&
+             (!('timer10sWindowStartMs' in data) || (data.timer10sWindowStartMs is int && data.timer10sWindowStartMs >= 0)) &&
+             (!('timer10sFreeUsed' in data) || (data.timer10sFreeUsed is int && data.timer10sFreeUsed >= 0 && data.timer10sFreeUsed <= 5)) &&
+             (!('timer10sRewardCredits' in data) || (data.timer10sRewardCredits is int && data.timer10sRewardCredits >= 0 && data.timer10sRewardCredits <= 1000));
     }
 
     function isValidSecretPhoto(data) {
@@ -182,7 +185,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'unitSystem', 'themeMode', 'hiddenUserIds', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'unitSystem', 'themeMode', 'secretPin', 'hiddenUserIds', 'quickGalleryImages', 'verifiedEmail', 'emailVerified', 'otpEmail', 'otpSalt', 'otpHash', 'otpExpiresAt', 'otpAttempts', 'otpLastSentAt', 'fcmToken', 'readChats', 'readRoomSigs', 'deletedChats', 'seenTapIds', 'tapsLastSeenAt', 'deletionRequestedAt', 'deletionScheduledFor', 'birthYear', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'unitSystem', 'themeMode', 'secretPin', 'hiddenUserIds', 'quickGalleryImages', 'verifiedEmail', 'emailVerified', 'otpEmail', 'otpSalt', 'otpHash', 'otpExpiresAt', 'otpAttempts', 'otpLastSentAt', 'fcmToken', 'readChats', 'readRoomSigs', 'deletedChats', 'seenTapIds', 'tapsLastSeenAt', 'deletionRequestedAt', 'deletionScheduledFor', 'birthYear', 'timer10sWindowStartMs', 'timer10sFreeUsed', 'timer10sRewardCredits', 'createdAt', 'updatedAt']) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        isValidUserSettings(incoming());
@@ -193,7 +196,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['unitSystem', 'themeMode', 'secretPin', 'hiddenUserIds', 'quickGalleryImages', 'verifiedEmail', 'emailVerified', 'otpEmail', 'otpSalt', 'otpHash', 'otpExpiresAt', 'otpAttempts', 'otpLastSentAt', 'fcmToken', 'readChats', 'readRoomSigs', 'deletedChats', 'seenTapIds', 'tapsLastSeenAt', 'deletionRequestedAt', 'deletionScheduledFor', 'birthYear', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['unitSystem', 'themeMode', 'secretPin', 'hiddenUserIds', 'quickGalleryImages', 'verifiedEmail', 'emailVerified', 'otpEmail', 'otpSalt', 'otpHash', 'otpExpiresAt', 'otpAttempts', 'otpLastSentAt', 'fcmToken', 'readChats', 'readRoomSigs', 'deletedChats', 'seenTapIds', 'tapsLastSeenAt', 'deletionRequestedAt', 'deletionScheduledFor', 'birthYear', 'timer10sWindowStartMs', 'timer10sFreeUsed', 'timer10sRewardCredits', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
