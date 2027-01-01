@@ -133,34 +133,38 @@ class QueerUpViewModel(
     private val _activeChatPeerId = MutableStateFlow<String?>(null)
     val activeChatPeerId: StateFlow<String?> = _activeChatPeerId.asStateFlow()
 
+    private val _olderChatMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    private val _hasMoreOlderMessages = MutableStateFlow(true)
+    val hasMoreOlderMessages: StateFlow<Boolean> = _hasMoreOlderMessages.asStateFlow()
+    private val _isLoadingOlderMessages = MutableStateFlow(false)
+    val isLoadingOlderMessages: StateFlow<Boolean> = _isLoadingOlderMessages.asStateFlow()
+
     val activeChatMessages: StateFlow<UiState<List<ChatMessage>>> =
         _activeChatPeerId.flatMapLatest { peerId ->
             if (peerId.isNullOrBlank()) {
                 flowOf<UiState<List<ChatMessage>>>(UiState.Success(emptyList()))
             } else {
                 val chatId = getChatRoomId(currentUserId, peerId)
-                repository.observeChatMessages(chatId, currentUserId)
-                    .map<List<ChatMessage>, UiState<List<ChatMessage>>> { msgs ->
-                        val unreadIds = msgs.filter {
-                            it.senderUid != currentUserId && it.readAt == null && it.id.isNotBlank()
-                        }.map { it.id }
-                        if (unreadIds.isNotEmpty()) {
-                            viewModelScope.launch {
-                                repository.markMessagesRead(chatId, unreadIds)
-                            }
+                combine(
+                    repository.observeChatMessages(chatId, currentUserId),
+                    _olderChatMessages
+                ) { latestMsgs, olderMsgs ->
+                    val unreadIds = latestMsgs.filter {
+                        it.senderUid != currentUserId && it.readAt == null && it.id.isNotBlank()
+                    }.map { it.id }
+                    if (unreadIds.isNotEmpty()) {
+                        viewModelScope.launch {
+                            repository.markMessagesRead(chatId, unreadIds)
                         }
-                        if (msgs.size > 100) {
-                            val toDelete = msgs.take(msgs.size - 100)
-                            viewModelScope.launch {
-                                toDelete.forEach { oldMsg ->
-                                    if (oldMsg.id.isNotBlank()) {
-                                        repository.hardDeleteMessage(chatId, oldMsg.id)
-                                    }
-                                }
-                            }
-                        }
-                        UiState.Success(msgs.takeLast(100))
                     }
+                    val merged = (olderMsgs + latestMsgs)
+                        .distinctBy { it.id.ifBlank { "${it.senderUid}_${it.createdAt?.seconds}_${it.text.hashCode()}" } }
+                        .sortedBy {
+                            val ts = it.createdAt
+                            (ts?.seconds ?: 0L) * 1_000_000_000L + (ts?.nanoseconds ?: 0)
+                        }
+                    UiState.Success(merged) as UiState<List<ChatMessage>>
+                }
                     .catch { error ->
                         val firestoreError = generateSequence(error) { it.cause }
                             .filterIsInstance<FirebaseFirestoreException>()
@@ -839,8 +843,43 @@ class QueerUpViewModel(
     }
 
     fun openChatWith(peerUid: String?) {
+        if (_activeChatPeerId.value != peerUid) {
+            _olderChatMessages.value = emptyList()
+            _hasMoreOlderMessages.value = true
+            _isLoadingOlderMessages.value = false
+        }
         _activeChatPeerId.value = peerUid
         com.neel.UpQueer.notifications.NotificationHelper.activeChatPeerUid = peerUid
+    }
+
+    fun loadOlderChatMessages() {
+        val peerId = _activeChatPeerId.value?.takeIf { it.isNotBlank() } ?: return
+        if (_isLoadingOlderMessages.value || !_hasMoreOlderMessages.value) return
+        val currentMsgs = (activeChatMessages.value as? UiState.Success)?.data ?: return
+        val oldestTs = currentMsgs.firstOrNull()?.createdAt ?: return
+
+        _isLoadingOlderMessages.value = true
+        val chatId = getChatRoomId(currentUserId, peerId)
+        viewModelScope.launch {
+            try {
+                repository.fetchOlderChatMessages(
+                    chatId = chatId,
+                    userId = currentUserId,
+                    beforeTimestamp = oldestTs,
+                    pageSize = 30L
+                ).onSuccess { older ->
+                    if (older.size < 30) {
+                        _hasMoreOlderMessages.value = false
+                    }
+                    if (older.isNotEmpty()) {
+                        _olderChatMessages.value = (older + _olderChatMessages.value)
+                            .distinctBy { it.id }
+                    }
+                }
+            } finally {
+                _isLoadingOlderMessages.value = false
+            }
+        }
     }
 
     fun dismissNotification() {

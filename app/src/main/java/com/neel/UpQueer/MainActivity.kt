@@ -322,6 +322,8 @@ private fun AuthenticatedQueerUpApp(
     val chatRoomsState by viewModel.chatRoomsState.collectAsStateWithLifecycle()
     val secretPhotosState by viewModel.secretPhotosState.collectAsStateWithLifecycle()
     val activeChatMessages by viewModel.activeChatMessages.collectAsStateWithLifecycle()
+    val hasMoreOlderMessages by viewModel.hasMoreOlderMessages.collectAsStateWithLifecycle()
+    val isLoadingOlderMessages by viewModel.isLoadingOlderMessages.collectAsStateWithLifecycle()
 
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val onlineOnly by viewModel.onlineOnly.collectAsStateWithLifecycle()
@@ -1310,6 +1312,9 @@ private fun AuthenticatedQueerUpApp(
                                         peerUid = peerUid,
                                         currentUserId = viewModel.currentUserId,
                                         messagesState = activeChatMessages,
+                                        hasMoreOlderMessages = hasMoreOlderMessages,
+                                        isLoadingOlderMessages = isLoadingOlderMessages,
+                                        onLoadOlderMessages = viewModel::loadOlderChatMessages,
                                         myLocation = myLocation,
                                         unitSystem = unitSystem,
                                         onBack = {

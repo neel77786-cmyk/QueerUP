@@ -142,6 +142,9 @@ fun ChatScreen(
     onStartVideoCall: (String, Boolean) -> Unit = { _, _ -> },
     isBlocked: Boolean = false,
     onBlockUser: () -> Unit = {},
+    hasMoreOlderMessages: Boolean = false,
+    isLoadingOlderMessages: Boolean = false,
+    onLoadOlderMessages: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -1043,6 +1046,17 @@ fun ChatScreen(
                                 messageList.isNotEmpty() && lastVisible < messageList.lastIndex - 2
                             }
                         }
+                        val shouldLoadOlder by remember(messageList.size, hasMoreOlderMessages, isLoadingOlderMessages) {
+                            derivedStateOf {
+                                val firstVisible = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE
+                                messageList.size >= 30 && hasMoreOlderMessages && !isLoadingOlderMessages && firstVisible <= 2
+                            }
+                        }
+                        LaunchedEffect(shouldLoadOlder) {
+                            if (shouldLoadOlder) {
+                                onLoadOlderMessages()
+                            }
+                        }
 
                         Box(modifier = Modifier.fillMaxSize()) {
                             LazyColumn(
@@ -1051,6 +1065,21 @@ fun ChatScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.fillMaxSize()
                             ) {
+                                if (isLoadingOlderMessages) {
+                                    item(key = "loading_older_messages") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            androidx.compose.material3.CircularProgressIndicator(
+                                                modifier = Modifier.size(20.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        }
+                                    }
+                                }
                                 items(
                                     count = messageList.size,
                                     key = { idx ->

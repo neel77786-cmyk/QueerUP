@@ -2,7 +2,8 @@
   "firestore": [
     {
       "database": "ai-studio-android-queerup-0f64591b-ba99-4387-97f0-ed7639390361",
-      "rules": "firestore.rules"
+      "rules": "firestore.rules",
+      "indexes": "firestore.indexes.json"
     }
   ],
   "emulators": {

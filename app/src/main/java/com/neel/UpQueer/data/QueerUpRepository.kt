@@ -10,12 +10,14 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.neel.UpQueer.R
 import com.neel.UpQueer.util.ChatCrypto
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -636,6 +638,8 @@ class QueerUpRepository(
         emitAll(
             db.collection("chats").document(chatId).collection("messages")
                 .whereArrayContains("participants", uid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(30)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.documents.mapNotNull { doc ->
@@ -662,6 +666,54 @@ class QueerUpRepository(
                     throw error
                 }
         )
+    }
+
+    suspend fun fetchOlderChatMessages(
+        chatId: String,
+        userId: String,
+        beforeTimestamp: Timestamp,
+        pageSize: Long = 30L
+    ): Result<List<ChatMessage>> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        check(uid == userId) { "Signed-in user mismatch." }
+        if (chatId.isBlank()) return Result.success(emptyList())
+        val path = "chats/$chatId/messages"
+        return try {
+            val snapshot = db.collection("chats").document(chatId).collection("messages")
+                .whereArrayContains("participants", uid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .startAfter(beforeTimestamp)
+                .limit(pageSize)
+                .get()
+                .await()
+            val msgs = snapshot.documents.mapNotNull { doc ->
+                doc.toObject(
+                    ChatMessage::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )?.let { msg ->
+                    msg.copy(
+                        id = doc.id,
+                        isPending = doc.metadata.hasPendingWrites(),
+                        text = ChatCrypto.decrypt(chatId, msg.text),
+                        imageData = msg.imageData?.let { ChatCrypto.decrypt(chatId, it) },
+                        locationDetail = msg.locationDetail?.let { ChatCrypto.decrypt(chatId, it) }
+                    )
+                }
+            }.sortedBy {
+                val ts = it.createdAt
+                (ts?.seconds ?: 0L) * 1_000_000_000L + (ts?.nanoseconds ?: 0)
+            }
+            Result.success(msgs)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
     }
 
     // --- Profile Mutations ---
