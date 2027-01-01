@@ -19,19 +19,24 @@ object RewardedAdHelper {
 
     private const val TEST_REWARDED_UNIT_ID = "ca-app-pub-3940256099942544/5224354917"
     private const val PROD_REWARDED_UNIT_ID = "ca-app-pub-3724761765386923/7481371207"
+    private const val TIMER_10S_PROD_REWARDED_UNIT_ID = "ca-app-pub-3724761765386923/3316569952"
 
     fun rewardedUnitId(): String =
         if (BuildConfig.DEBUG) TEST_REWARDED_UNIT_ID else PROD_REWARDED_UNIT_ID
 
+    fun timer10sRewardedUnitId(): String =
+        if (BuildConfig.DEBUG) TEST_REWARDED_UNIT_ID else TIMER_10S_PROD_REWARDED_UNIT_ID
+
     fun loadRewardedAd(
         context: Context,
+        unitId: String = rewardedUnitId(),
         onLoaded: (RewardedAd) -> Unit,
         onFailed: (String) -> Unit
     ) {
         val request = AdRequest.Builder().build()
         RewardedAd.load(
             context,
-            rewardedUnitId(),
+            unitId,
             request,
             object : RewardedAdLoadCallback() {
                 override fun onAdLoaded(ad: RewardedAd) {

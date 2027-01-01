@@ -153,6 +153,51 @@ fun ChatScreen(
     var previewMessageId by remember { mutableStateOf<String?>(null) }
     var previewIsTimer10s by remember { mutableStateOf(false) }
     var isTenSecTimerOn by remember { mutableStateOf(false) }
+    val timer10sPrefs = remember(currentUserId) {
+        context.getSharedPreferences("queerup_timer10s_quota_$currentUserId", android.content.Context.MODE_PRIVATE)
+    }
+    var timer10sFreeUsed by remember(currentUserId) {
+        val now = System.currentTimeMillis()
+        val windowStart = timer10sPrefs.getLong("window_start_ms", 0L)
+        if (windowStart == 0L || (now - windowStart) >= 24L * 60L * 60L * 1000L) {
+            timer10sPrefs.edit().putLong("window_start_ms", now).putInt("free_used", 0).apply()
+            androidx.compose.runtime.mutableIntStateOf(0)
+        } else {
+            androidx.compose.runtime.mutableIntStateOf(timer10sPrefs.getInt("free_used", 0).coerceIn(0, 5))
+        }
+    }
+    var timer10sRewardCredits by remember(currentUserId) {
+        androidx.compose.runtime.mutableIntStateOf(timer10sPrefs.getInt("reward_credits", 0).coerceAtLeast(0))
+    }
+    var showTimer10sRewardDialog by remember { mutableStateOf(false) }
+    var isLoadingTimer10sAd by remember { mutableStateOf(false) }
+    var timer10sAdError by remember { mutableStateOf<String?>(null) }
+
+    val syncTimer10sWindow: () -> Unit = {
+        val now = System.currentTimeMillis()
+        val windowStart = timer10sPrefs.getLong("window_start_ms", 0L)
+        if (windowStart == 0L || (now - windowStart) >= 24L * 60L * 60L * 1000L) {
+            timer10sFreeUsed = 0
+            timer10sPrefs.edit().putLong("window_start_ms", now).putInt("free_used", 0).apply()
+        }
+    }
+    val remainingTimer10sCount = (5 - timer10sFreeUsed).coerceAtLeast(0) + timer10sRewardCredits
+    val consumeOneTimer10sCredit: () -> Boolean = {
+        syncTimer10sWindow()
+        when {
+            timer10sFreeUsed < 5 -> {
+                timer10sFreeUsed += 1
+                timer10sPrefs.edit().putInt("free_used", timer10sFreeUsed).apply()
+                true
+            }
+            timer10sRewardCredits > 0 -> {
+                timer10sRewardCredits -= 1
+                timer10sPrefs.edit().putInt("reward_credits", timer10sRewardCredits).apply()
+                true
+            }
+            else -> false
+        }
+    }
     var viewingAlbumPhotos by remember { mutableStateOf<List<String>?>(null) }
 
     var localPeerProfile by remember(peerUid, peerProfile) { mutableStateOf(peerProfile) }
@@ -657,11 +702,16 @@ fun ChatScreen(
                             var sentAny = false
                             if (selectedQuickImages.isNotEmpty()) {
                                 selectedQuickImages.forEach { img ->
-                                    val payload = if (isTenSecTimerOn) "TIMER10S:$img" else img
+                                    val useTimer = isTenSecTimerOn && consumeOneTimer10sCredit()
+                                    val payload = if (useTimer) "TIMER10S:$img" else img
                                     onSendPhotoBase64(payload)
                                     sentAny = true
                                 }
                                 selectedQuickImages.clear()
+                                val leftAfterSend = (5 - timer10sFreeUsed).coerceAtLeast(0) + timer10sRewardCredits
+                                if (leftAfterSend <= 0) {
+                                    isTenSecTimerOn = false
+                                }
                             }
                             val trimmed = messageInput.trim()
                             if (trimmed.isNotEmpty()) {
@@ -778,11 +828,25 @@ fun ChatScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 FilterChip(
-                                    selected = isTenSecTimerOn,
-                                    onClick = { isTenSecTimerOn = !isTenSecTimerOn },
+                                    selected = isTenSecTimerOn && remainingTimer10sCount > 0,
+                                    onClick = {
+                                        syncTimer10sWindow()
+                                        val left = (5 - timer10sFreeUsed).coerceAtLeast(0) + timer10sRewardCredits
+                                        if (left > 0) {
+                                            isTenSecTimerOn = !isTenSecTimerOn
+                                        } else {
+                                            isTenSecTimerOn = false
+                                            timer10sAdError = null
+                                            showTimer10sRewardDialog = true
+                                        }
+                                    },
                                     label = {
                                         Text(
-                                            text = if (isTenSecTimerOn) "10s Timer: ON" else "10s Timer: OFF",
+                                            text = if (remainingTimer10sCount > 0) {
+                                                if (isTenSecTimerOn) "10s Timer: ON ($remainingTimer10sCount)" else "10s Timer: OFF ($remainingTimer10sCount)"
+                                            } else {
+                                                "🔒 10s Timer (Ad +10)"
+                                            },
                                             style = MaterialTheme.typography.labelSmall
                                         )
                                     }
@@ -1583,6 +1647,86 @@ fun ChatScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showLocationDurationDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showTimer10sRewardDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isLoadingTimer10sAd) showTimer10sRewardDialog = false
+            },
+            title = { Text("10s Secret Photo Locked") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "You have used your 5 free 10s Secret Photo sends for the last 24 hours. Watch 1 short rewarded ad to unlock 10 more 10s Secret Photo sends!"
+                    )
+                    if (timer10sAdError != null) {
+                        Text(
+                            text = timer10sAdError!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    enabled = !isLoadingTimer10sAd,
+                    onClick = {
+                        val activity = context.let {
+                            var ctx: android.content.Context = it
+                            while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) {
+                                ctx = ctx.baseContext
+                            }
+                            ctx as? android.app.Activity
+                        }
+                        if (activity == null) {
+                            timer10sAdError = "Unable to open ad from this screen."
+                            return@Button
+                        }
+                        isLoadingTimer10sAd = true
+                        timer10sAdError = null
+                        com.neel.UpQueer.ads.RewardedAdHelper.loadRewardedAd(
+                            context = context,
+                            unitId = com.neel.UpQueer.ads.RewardedAdHelper.timer10sRewardedUnitId(),
+                            onLoaded = { ad ->
+                                isLoadingTimer10sAd = false
+                                com.neel.UpQueer.ads.RewardedAdHelper.showRewardedAd(
+                                    activity = activity,
+                                    rewardedAd = ad,
+                                    onRewardEarned = {
+                                        timer10sRewardCredits += 10
+                                        timer10sPrefs.edit().putInt("reward_credits", timer10sRewardCredits).apply()
+                                        isTenSecTimerOn = true
+                                        showTimer10sRewardDialog = false
+                                    },
+                                    onDismissedWithoutReward = {
+                                        timer10sAdError = "Watch the full ad to unlock 10 sends."
+                                    },
+                                    onFailedToShow = { msg ->
+                                        timer10sAdError = msg
+                                    }
+                                )
+                            },
+                            onFailed = { msg ->
+                                isLoadingTimer10sAd = false
+                                timer10sAdError = msg
+                            }
+                        )
+                    }
+                ) {
+                    Text(if (isLoadingTimer10sAd) "Loading Ad..." else "Watch Ad (+10)")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isLoadingTimer10sAd,
+                    onClick = { showTimer10sRewardDialog = false }
+                ) {
                     Text("Cancel")
                 }
             }
