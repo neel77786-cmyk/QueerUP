@@ -9,6 +9,8 @@ import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
+import com.google.android.gms.ads.rewardedinterstitial.RewardedInterstitialAd
+import com.google.android.gms.ads.rewardedinterstitial.RewardedInterstitialAdLoadCallback
 import com.neel.UpQueer.BuildConfig
 
 /**
@@ -73,6 +75,74 @@ object RewardedAdHelper {
             rewardGranted = true
             onRewardEarned()
         }
+    }
+
+    /**
+     * Loads and shows a Rewarded Ad for 10s Secret Photos, automatically falling back
+     * to RewardedInterstitialAd if the AdMob unit was created as Rewarded Interstitial.
+     */
+    fun loadAndShowTimer10sAd(
+        activity: Activity,
+        onAdReadyToShow: () -> Unit,
+        onRewardEarned: () -> Unit,
+        onDismissedWithoutReward: () -> Unit,
+        onFailed: (String) -> Unit
+    ) {
+        val unitId = timer10sRewardedUnitId()
+        val request = AdRequest.Builder().build()
+        RewardedAd.load(
+            activity,
+            unitId,
+            request,
+            object : RewardedAdLoadCallback() {
+                override fun onAdLoaded(ad: RewardedAd) {
+                    onAdReadyToShow()
+                    showRewardedAd(
+                        activity = activity,
+                        rewardedAd = ad,
+                        onRewardEarned = onRewardEarned,
+                        onDismissedWithoutReward = onDismissedWithoutReward,
+                        onFailedToShow = onFailed
+                    )
+                }
+
+                override fun onAdFailedToLoad(loadAdError: LoadAdError) {
+                    val msg = loadAdError.message.ifBlank { "Ad failed to load" }
+                    if (msg.contains("match format", ignoreCase = true)) {
+                        RewardedInterstitialAd.load(
+                            activity,
+                            unitId,
+                            request,
+                            object : RewardedInterstitialAdLoadCallback() {
+                                override fun onAdLoaded(interstitialAd: RewardedInterstitialAd) {
+                                    onAdReadyToShow()
+                                    var rewardGranted = false
+                                    interstitialAd.fullScreenContentCallback = object : FullScreenContentCallback() {
+                                        override fun onAdDismissedFullScreenContent() {
+                                            if (!rewardGranted) onDismissedWithoutReward()
+                                        }
+
+                                        override fun onAdFailedToShowFullScreenContent(adError: AdError) {
+                                            onFailed(adError.message.ifBlank { "Unable to display ad" })
+                                        }
+                                    }
+                                    interstitialAd.show(activity) {
+                                        rewardGranted = true
+                                        onRewardEarned()
+                                    }
+                                }
+
+                                override fun onAdFailedToLoad(err2: LoadAdError) {
+                                    onFailed(err2.message.ifBlank { msg })
+                                }
+                            }
+                        )
+                    } else {
+                        onFailed(msg)
+                    }
+                }
+            }
+        )
     }
 }
 

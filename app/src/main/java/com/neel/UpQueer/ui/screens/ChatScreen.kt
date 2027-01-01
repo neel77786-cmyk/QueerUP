@@ -1690,27 +1690,19 @@ fun ChatScreen(
                         }
                         isLoadingTimer10sAd = true
                         timer10sAdError = null
-                        com.neel.UpQueer.ads.RewardedAdHelper.loadRewardedAd(
-                            context = context,
-                            unitId = com.neel.UpQueer.ads.RewardedAdHelper.timer10sRewardedUnitId(),
-                            onLoaded = { ad ->
+                        com.neel.UpQueer.ads.RewardedAdHelper.loadAndShowTimer10sAd(
+                            activity = activity,
+                            onAdReadyToShow = {
                                 isLoadingTimer10sAd = false
-                                com.neel.UpQueer.ads.RewardedAdHelper.showRewardedAd(
-                                    activity = activity,
-                                    rewardedAd = ad,
-                                    onRewardEarned = {
-                                        timer10sRewardCredits += 10
-                                        timer10sPrefs.edit().putInt("reward_credits", timer10sRewardCredits).apply()
-                                        isTenSecTimerOn = true
-                                        showTimer10sRewardDialog = false
-                                    },
-                                    onDismissedWithoutReward = {
-                                        timer10sAdError = "Watch the full ad to unlock 10 sends."
-                                    },
-                                    onFailedToShow = { msg ->
-                                        timer10sAdError = msg
-                                    }
-                                )
+                            },
+                            onRewardEarned = {
+                                timer10sRewardCredits += 10
+                                timer10sPrefs.edit().putInt("reward_credits", timer10sRewardCredits).apply()
+                                isTenSecTimerOn = true
+                                showTimer10sRewardDialog = false
+                            },
+                            onDismissedWithoutReward = {
+                                timer10sAdError = "Watch the full ad to unlock 10 sends."
                             },
                             onFailed = { msg ->
                                 isLoadingTimer10sAd = false
