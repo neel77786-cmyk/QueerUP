@@ -718,15 +718,37 @@ class QueerUpRepository(
 
     // --- Profile Mutations ---
 
+    private suspend fun uploadAvatarToStorageOrFallback(uid: String, avatarData: String): String {
+        if (avatarData.startsWith("http://") || avatarData.startsWith("https://")) {
+            return avatarData
+        }
+        return try {
+            val cleanB64 = avatarData.substringAfter("base64,", avatarData)
+            val bytes = android.util.Base64.decode(cleanB64, android.util.Base64.DEFAULT)
+            val ref = com.google.firebase.storage.FirebaseStorage.getInstance()
+                .reference
+                .child("avatars/$uid.jpg")
+            val metadata = com.google.firebase.storage.StorageMetadata.Builder()
+                .setContentType("image/jpeg")
+                .build()
+            ref.putBytes(bytes, metadata).await()
+            ref.downloadUrl.await().toString()
+        } catch (_: Exception) {
+            // Fall back to Base64 if Firebase Storage is not yet activated in Firebase Console
+            avatarData
+        }
+    }
+
     suspend fun updateAvatarBase64(avatarBase64: String): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Must be signed in"))
         return try {
             require(avatarBase64.isNotBlank() && avatarBase64.length <= 300_000) { "Photo too large (max 300KB)." }
+            val storedAvatar = uploadAvatarToStorageOrFallback(uid, avatarBase64)
             db.collection("profiles").document(uid)
                 .update(
                     mapOf(
-                        "avatarBase64" to avatarBase64,
+                        "avatarBase64" to storedAvatar,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -815,7 +837,7 @@ class QueerUpRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (!avatarBase64.isNullOrBlank() && avatarBase64.length <= 300_000) {
-                    createMap["avatarBase64"] = avatarBase64
+                    createMap["avatarBase64"] = uploadAvatarToStorageOrFallback(uid, avatarBase64)
                 }
                 if (location != null) {
                     createMap["latitude"] = location.latitude
@@ -862,7 +884,7 @@ class QueerUpRepository(
                     updateMap["userIdTag"] = cleanCustomTag
                 }
                 if (!avatarBase64.isNullOrBlank() && avatarBase64.length <= 300_000) {
-                    updateMap["avatarBase64"] = avatarBase64
+                    updateMap["avatarBase64"] = uploadAvatarToStorageOrFallback(uid, avatarBase64)
                 }
                 if (location != null) {
                     updateMap["latitude"] = location.latitude

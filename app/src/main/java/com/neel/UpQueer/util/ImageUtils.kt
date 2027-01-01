@@ -94,8 +94,18 @@ object ImageUtils {
         bitmapCache.get(key)?.let { return it }
 
         return try {
-            val clean = raw.substringAfter("base64,", raw)
-            val bytes = Base64.decode(clean, Base64.DEFAULT)
+            val bytes = if (raw.startsWith("http://") || raw.startsWith("https://")) {
+                val url = java.net.URL(raw)
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 8_000
+                    readTimeout = 8_000
+                    doInput = true
+                }
+                conn.inputStream.use { it.readBytes() }
+            } else {
+                val clean = raw.substringAfter("base64,", raw)
+                Base64.decode(clean, Base64.DEFAULT)
+            }
             val bitmap = if (maxDimension > 0) {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -124,8 +134,8 @@ object ImageUtils {
     }
 
     /**
-     * Compose-friendly Base64 image loader: returns cached bitmaps synchronously (no flicker)
-     * and decodes cache misses off the main thread on [Dispatchers.Default].
+     * Compose-friendly image loader: supports both Firebase Storage URLs and legacy Base64 strings.
+     * Returns cached bitmaps synchronously and decodes/downloads cache misses off the main thread.
      */
     @Composable
     fun rememberDecodedImageBitmap(raw: String?, maxDimension: Int = 0): ImageBitmap? {
@@ -133,7 +143,7 @@ object ImageUtils {
         val key = buildCacheKey(raw, maxDimension)
         val cached = bitmapCache.get(key)
         val result by produceState<ImageBitmap?>(initialValue = cached, key1 = key) {
-            value = cached ?: withContext(Dispatchers.Default) {
+            value = cached ?: withContext(Dispatchers.IO) {
                 decodeBase64ToImageBitmap(raw, maxDimension)
             }
         }
